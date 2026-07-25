@@ -17,3 +17,6 @@ node_modules/
 .DS_Store
 .vscode/
 .idea/
+
+# Claude Code 工作用 worktree，不應追蹤
+.claude/worktrees/
