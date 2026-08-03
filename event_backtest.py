@@ -619,8 +619,8 @@ def run_baseline_no_stoploss(events: pd.DataFrame, prices: dict,
 # 三組名稱（皆可執行、無 look-ahead bias）。第一組不再依「未來是否升級」
 # 篩選，因為下單當下無法得知這次第一次處置未來會不會升級。
 GROUP_FIRST = "第一次處置"        # 全部第一次（不分未來是否升級）
-GROUP_ESCALATED = "接續升級20分"   # 第二次以上，重疊於更早任一次第一次處置期間
-GROUP_INDEPENDENT = "獨立20分"     # 第二次以上，不重疊於任何更早的第一次處置
+GROUP_ESCALATED = "接續升級20分"   # 第二次以上，重疊於更早任一筆處置事件期間
+GROUP_INDEPENDENT = "獨立20分"     # 第二次以上，不與任何更早處置事件重疊
 GROUP_ORDER = [GROUP_FIRST, GROUP_ESCALATED, GROUP_INDEPENDENT]
 
 
@@ -632,15 +632,18 @@ def assign_escalation_groups(events: pd.DataFrame,
       第一次處置   —— disposition_order == 第一次（**全部**，不論未來是否升級；
                      下單當下無法得知未來升級與否，故不以此篩選）
       接續升級20分 —— 第二次以上，且本次 period_start 落在同檔股票**任何一筆**
-                     更早（公告日嚴格早於本次）的第一次處置的
-                     [period_start, period_end] 內
-      獨立20分     —— 第二次以上，且不重疊於任何更早的第一次處置
+                     更早（公告日嚴格早於本次）處置事件的
+                     [period_start, period_end] 內（前次為第一次或20分皆算）
+      獨立20分     —— 第二次以上，且不與任何更早的處置事件重疊
 
-    比對範圍為「所有更早的第一次處置」而非僅相鄰前一筆：三段以上的升級鏈
-    （第一次 → 第二次 → 第三次，且第三次仍落在第一次的處置期間內）若只比對
-    相鄰事件，第三段會因為前一筆是「第二次以上」而斷鏈、被誤判為獨立20分。
+    比對範圍為「所有更早的處置事件」而非僅相鄰前一筆、也不限前次為第一次：
+      - 三段以上的升級鏈（第一次 → 第二次 → 第三次，第三次仍落在第一次的
+        處置期間內）若只比對相鄰事件，第三段會因前一筆是「第二次以上」斷鏈。
+      - 20分 → 20分 的連續鏈（本次重疊於前一次 20 分處置，但已不重疊於最初
+        的第一次處置）同屬「前次處置未結束就再度處置」，不應歸為獨立發生。
+    如此「獨立20分」才真正做到與任何更早事件皆不重疊。
 
-    第二、三組的區分只用歷史資訊（要求前次第一次的公告日 date 嚴格早於本次），
+    第二、三組的區分只用歷史資訊（要求前次事件的公告日 date 嚴格早於本次），
     故可執行；第一組不做「是否升級」的未來篩選，同樣可執行。
 
     Args:
@@ -655,11 +658,10 @@ def assign_escalation_groups(events: pd.DataFrame,
     ev["_esc_second"] = False
     order = ev.sort_values(["stock_id", "period_start"])
     for _, g in order.groupby("stock_id"):
-        firsts = g[g["disposition_order"] == "第一次"]
         for ib, b in g[g["disposition_order"] == "第二次以上"].iterrows():
-            # 往前查所有更早的第一次處置（不限相鄰），只要有任一筆的處置期間
-            # 涵蓋本次 period_start 即屬接續升級。
-            prior = firsts[firsts["date"] < b["date"]]
+            # 往前查所有更早的處置事件（不限相鄰、不限前次為第一次），
+            # 只要有任一筆的處置期間涵蓋本次 period_start 即屬接續升級。
+            prior = g[g["date"] < b["date"]]
             if ((prior["period_start"] <= b["period_start"])
                     & (b["period_start"] <= prior["period_end"])).any():
                 ev.at[ib, "_esc_second"] = True
