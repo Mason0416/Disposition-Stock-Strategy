@@ -619,8 +619,8 @@ def run_baseline_no_stoploss(events: pd.DataFrame, prices: dict,
 # 三組名稱（皆可執行、無 look-ahead bias）。第一組不再依「未來是否升級」
 # 篩選，因為下單當下無法得知這次第一次處置未來會不會升級。
 GROUP_FIRST = "第一次處置"        # 全部第一次（不分未來是否升級）
-GROUP_ESCALATED = "接續升級20分"   # 第二次以上，緊接自己前一次第一次（重疊）
-GROUP_INDEPENDENT = "獨立20分"     # 第二次以上，獨立發生
+GROUP_ESCALATED = "接續升級20分"   # 第二次以上，重疊於更早任一次第一次處置期間
+GROUP_INDEPENDENT = "獨立20分"     # 第二次以上，不重疊於任何更早的第一次處置
 GROUP_ORDER = [GROUP_FIRST, GROUP_ESCALATED, GROUP_INDEPENDENT]
 
 
@@ -631,15 +631,20 @@ def assign_escalation_groups(events: pd.DataFrame,
     分組（每筆恰屬一組，涵蓋全部事件）：
       第一次處置   —— disposition_order == 第一次（**全部**，不論未來是否升級；
                      下單當下無法得知未來升級與否，故不以此篩選）
-      接續升級20分 —— 第二次以上，且緊接自己前一次第一次處置（嚴格重疊：
-                     本次 period_start 落在前次第一次的 [period_start, period_end]）
-      獨立20分     —— 第二次以上，且非接續前次第一次而來
+      接續升級20分 —— 第二次以上，且本次 period_start 落在同檔股票**任何一筆**
+                     更早（公告日嚴格早於本次）的第一次處置的
+                     [period_start, period_end] 內
+      獨立20分     —— 第二次以上，且不重疊於任何更早的第一次處置
 
-    第二、三組的區分只用歷史資訊（本次事件發生時，前次處置早已公告），
+    比對範圍為「所有更早的第一次處置」而非僅相鄰前一筆：三段以上的升級鏈
+    （第一次 → 第二次 → 第三次，且第三次仍落在第一次的處置期間內）若只比對
+    相鄰事件，第三段會因為前一筆是「第二次以上」而斷鏈、被誤判為獨立20分。
+
+    第二、三組的區分只用歷史資訊（要求前次第一次的公告日 date 嚴格早於本次），
     故可執行；第一組不做「是否升級」的未來篩選，同樣可執行。
 
     Args:
-        events: 處置事件 DataFrame（需含 stock_id/period_start/period_end/
+        events: 處置事件 DataFrame（需含 stock_id/date/period_start/period_end/
             disposition_order）。
         calendar: 交易日曆（保留參數以利未來擴充，本函式未直接使用）。
 
@@ -650,12 +655,13 @@ def assign_escalation_groups(events: pd.DataFrame,
     ev["_esc_second"] = False
     order = ev.sort_values(["stock_id", "period_start"])
     for _, g in order.groupby("stock_id"):
-        idx = g.index.tolist()
-        for ia, ib in zip(idx[:-1], idx[1:]):
-            a, b = ev.loc[ia], ev.loc[ib]
-            if (a["disposition_order"] == "第一次"
-                    and b["disposition_order"] == "第二次以上"
-                    and a["period_start"] <= b["period_start"] <= a["period_end"]):
+        firsts = g[g["disposition_order"] == "第一次"]
+        for ib, b in g[g["disposition_order"] == "第二次以上"].iterrows():
+            # 往前查所有更早的第一次處置（不限相鄰），只要有任一筆的處置期間
+            # 涵蓋本次 period_start 即屬接續升級。
+            prior = firsts[firsts["date"] < b["date"]]
+            if ((prior["period_start"] <= b["period_start"])
+                    & (b["period_start"] <= prior["period_end"])).any():
                 ev.at[ib, "_esc_second"] = True
 
     def _grp(r):
