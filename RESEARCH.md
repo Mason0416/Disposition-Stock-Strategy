@@ -1,277 +1,186 @@
-# 處置股做多策略 — 完整研究過程
+# Long Disposition-Stock Strategy — Full Research Process
 
-本文件記錄策略的完整研究過程：資料來源與清理、清理過程中的發現、回測方法論
-的演變、進場日選擇的決策依據，以及所有已知限制。
+This document records the full research process: data sources and cleaning, findings during cleaning, how the backtest methodology evolved, the reasoning behind the entry-day choice, and all known limitations.
 
-最終策略設定與績效摘要見 **[README.md](README.md)**。
+Final strategy settings and results are in **[README.md](README.md)**.
 
-> **⚠️ 本專案已結案。** 處置制度新制已於 **8/10 上路**——處置期間縮短為 5 個
-> 交易日、撮合頻率統一為約 2 分鐘（不再有 5 分／20 分之分）、高價股價差門檻
-> 調整。本文件所有具體數字皆綁定舊制、**不再適用於實際交易判斷**，其中「處置
-> 分級三組」更是直接失去適用基礎。僅作為歷史研究紀錄與方法論參考，
-> 詳見文末「[專案結案](#專案結案)」。
+> **⚠️ This project is closed.** The new disposition rules took effect on **2026-08-10**: the disposition period was cut to 5 trading days, matching frequency was unified to about every 2 minutes (no more 5-minute / 20-minute distinction), and the price-difference thresholds for high-priced stocks were adjusted. Every specific number in this document is tied to the old rules and **no longer applies to live trading decisions**; the three disposition groups in particular lose their basis entirely. The document is kept only as a historical research record and a methodology reference; see "[Project closure](#project-closure)" at the end.
 
-> **一句話結論（舊制下）**：現行 baseline（第 2 天開盤進場、無停損）在 0.1% 滑價假設下
-> 有正報酬優勢（整體平均約 4%），但該滑價假設尚未以市場微結構資料驗證；
-> 處置股為批次撮合，實際滑價可能顯著較高。目前尚不足以支持實盤。
+> **One-sentence conclusion (old rules):** the current baseline (enter at the day-2 open, no stop) has a positive edge under a 0.1% slippage assumption (mean about 4%), but that slippage assumption has not been validated with market-microstructure data. Disposition stocks trade in batch auctions, so real slippage may be much higher. The results do not yet support live trading.
 
 ---
 
-## 研究時間軸
+## Research timeline
 
-以週為單位記錄實際進度；新工作往下加新區塊，不覆蓋舊紀錄。
+Progress is recorded weekly; new work is added as a new block below and earlier records are not overwritten.
 
 ### 2026/07/13 – 2026/07/19
 
-- 建立處置股資料清理 pipeline（L1~L6）：市場別過濾、只留標準 5/20 分規格、
-  排除 DR／ETF／創新板、只留 10/12 交易日、只留已完成事件；一併修正交易
-  日曆幽靈日與 `TaiwanStockInfo` 的時間性問題。
-- 建立事件回測引擎；baseline 鎖定為**第 5 天進場、開盤價、9% 動態停損**
-  （停損線每日重算、盤中低點觸發）。
-- 進場日 1~11 掃描、滑價敏感度分析、Sharpe 算法缺陷檢討。
-- `stop_basis` 對照（`trailing_daily` vs `entry_fixed`）——測試後維持
-  `trailing_daily`（差異不顯著）。
-- 拆分 README（策略）與 RESEARCH（過程）兩份文件。
-- （commits：371d3c4、89d236a、ff64ded、c6bcf13）
+- Built the disposition-stock cleaning pipeline (L1–L6): market filter, standard 5/20-minute specification only, excluding DRs / ETFs / the innovation board, 10/12-trading-day periods only, completed events only; also fixed a phantom day in the trading calendar and a timing problem in `TaiwanStockInfo`.
+- Built the event backtest engine; baseline fixed at **day-5 entry, open price, 9% trailing stop** (stop line recalculated daily, triggered by the intraday low).
+- Entry-day 1–11 scan, slippage sensitivity analysis, review of a flaw in the Sharpe calculation.
+- `stop_basis` comparison (`trailing_daily` vs `entry_fixed`) — kept `trailing_daily` after testing (difference not significant).
+- Split the documentation into README (strategy) and RESEARCH (process).
+- (commits: 371d3c4, 89d236a, ff64ded, c6bcf13)
 
 ### 2026/07/20 – 2026/07/26
 
-- **注意股歷史資料管線**：實測 TWSE／TPEx 官網帶日期端點，抓取 2020–2026
-  全歷史；multi-hot 款號編碼（市場前綴 `twse_/tpex_`）、數值欄清洗；修復
-  TPEx 第十三款全形括號解析 bug、以及 TWSE 限流／timeout 的退避重試漏洞。
-- **baseline 改為無停損**：查證 2924（東凌-KY）的 -100% 為資料錯誤
-  （period_end 當日收盤記為 0）；配對 t 檢定顯示 9% 停損無顯著優勢
-  （反而提早砍掉回檔的贏家），故移除停損。
-- **處置分級三組分析**：先發現並修正 look-ahead bias（「這次是否未來升級」
-  在下單當下不可知），改為可執行版本——第一次處置／接續升級20分／獨立20分。
-- **進場日由第 5 天改為第 2 天**（無停損下整體平均與總 pnl 略高、且更貼近
-  三組各自的最佳進場區間）；移除過期的滑價敏感度分析段落。
-- **早期做多訊號探索（連兩天第一款）**：獨立於主策略的提早進場版，TWSE／TPEx
-  分開套用正確關鍵價公式、限 4 碼普通股、扣 BASELINE 成本；詳見下方獨立章節。
-  程式碼在 job tmp、未進 repo。
-- **（同週稍後）早期做多訊號經查證後證偽**：進場條件只檢查 `high ≥ key`、漏檢查
-  `low ≤ key`，67% 的進場用了當天沒成交過的價格；修正後乾淨可執行子集為負報酬
-  （TWSE 40.9%／−0.97%、TPEx 41.8%／−1.33%）。詳見該章節末的「後續更正」。
-- （commits：0e30a60、44f4b55、91105b5、e3751c5、+本週後續）
+- **Attention-stock history pipeline:** tested the dated endpoints on the TWSE / TPEx websites and downloaded the full 2020–2026 history; multi-hot clause encoding (market prefixes `twse_/tpex_`) and numeric-field cleaning; fixed a TPEx clause-13 full-width parenthesis parsing bug and a gap in the back-off retry for TWSE rate limits / timeouts.
+- **Baseline changed to no stop:** confirmed that the −100% for 2924 (Tung Ling-KY) was a data error (the `period_end` close was recorded as 0); a paired t-test showed no significant benefit from the 9% stop (it cut winners during pullbacks), so the stop was removed.
+- **Three disposition groups:** first found and fixed a look-ahead bias ("whether this disposition will escalate later" is unknowable at order time) and switched to an executable version — first disposition / escalated 20-minute / independent 20-minute.
+- **Entry day changed from day 5 to day 2** (without a stop, the overall mean and total P&L are slightly higher, and day 2 is closer to each group's best entry range); removed an outdated slippage-sensitivity section.
+- **Early long signal exploration (two consecutive days of the first clause):** an early-entry version independent of the main strategy, applying the correct key-price formulas separately for TWSE / TPEx, limited to 4-digit common stocks, with BASELINE costs; see the separate section below. The code lives in job tmp and is not in the repository.
+- **(Later the same week) the early long signal was disproved after checking:** the entry condition checked only `high ≥ key` and not `low ≤ key`, so 67% of entries used prices that never traded that day; after the fix, the clean executable subset has negative returns (TWSE 40.9% / −0.97%, TPEx 41.8% / −1.33%). See "Later correction" at the end of that section.
+- (commits: 0e30a60, 44f4b55, 91105b5, e3751c5, plus later commits that week)
 
 ### 2026/08/03 – 2026/08/09
 
-- **處置分級三組的稽核**：在按分組拆解第 6 款之前，先稽核分組本身。互斥性
-  （加總 2,350）、5分/20分判定（TWSE 短碼與 TPEx 分鐘數交叉比對零誤判、
-  隨機抽樣 20 筆全數一致）、look-ahead 三項全部通過。
-- **發現並修正升級鏈斷鏈 bug**：`assign_escalation_groups()` 原本只比對同股
-  相鄰兩筆事件，導致連續處置 3 次以上時第 3 段被誤判為「獨立20分」。分兩階段
-  修正（先擴及所有更早的第一次處置、再擴及任何更早的處置事件），共 104 筆改列
-  接續升級20分；三組成為 1,592／355／403，獨立20分達成零重疊。
-- **更正自己的兩個錯誤**：稽核首版誤用第 5 天進場口徑（真實為第 2 天）而誤判
-  「14.5% 已知升級」，正確答案為 0 筆；README 三組績效表原本即為過期的第 5 天
-  口徑，一併更新。
-- （commits：bc25e34、8439219、+本節文件）
+- **Audit of the three disposition groups:** before splitting clause 6 by group, audited the grouping itself. Mutual exclusivity (sum 2,350), the 5/20-minute classification (zero mismatches when cross-checking TWSE short codes against TPEx matching minutes; a random sample of 20 all agreed) and look-ahead all passed.
+- **Found and fixed a broken escalation-chain bug:** `assign_escalation_groups()` originally compared only adjacent events of the same stock, so with three or more consecutive dispositions the third leg was mislabeled "independent 20-minute". Fixed in two stages (first extending to all earlier first dispositions, then to any earlier disposition event); 104 trades moved to escalated 20-minute; the three groups became 1,592 / 355 / 403, and independent 20-minute reached zero overlap.
+- **Corrected two of my own mistakes:** the first audit wrongly used the day-5 entry convention (the real one is day 2) and misjudged "14.5% known escalation"; the correct answer is 0 trades. The README's three-group table had also been on the outdated day-5 convention and was updated.
+- (commits: bc25e34, 8439219, plus this documentation)
 
 ---
 
-## 資料來源
+## Data sources
 
-全部資料來自 **FinMind API**（Sponsor 付費層級）：
+All data comes from the **FinMind API** (Sponsor tier):
 
-| 資料集 | 用途 | 付費 |
+| Dataset | Use | Paid |
 |---|---|---|
-| `TaiwanStockDispositionSecuritiesPeriod` | 處置股歷史清單 | Sponsor 限定 |
-| `TaiwanStockInfo` | 股票基本資料（市場別、產業別） | 免費 |
-| `TaiwanStockPrice` | 日K價量資料 | 免費 |
-| `TaiwanStockTradingDate` | 交易日曆（計算處置期間長度） | 免費 |
+| `TaiwanStockDispositionSecuritiesPeriod` | Historical disposition list | Sponsor only |
+| `TaiwanStockInfo` | Basic stock data (market, industry) | Free |
+| `TaiwanStockPrice` | Daily price and volume | Free |
+| `TaiwanStockTradingDate` | Trading calendar (for disposition period length) | Free |
 
 ---
 
-## 資料清理 pipeline（L0~L6）
+## Data-cleaning pipeline (L0–L6)
 
-原始 3,970 筆處置紀錄逐層過濾至 2,350 筆已完成事件：
+The raw 3,970 disposition records are filtered layer by layer down to 2,350 completed events:
 
-| 步驟 | 剩餘筆數 | 增減 | 說明 |
+| Step | Remaining | Change | Notes |
 |---|---|---|---|
-| L0 原始資料 | 3,970 | — | 2020-01-01 ~ 2026-07-15 全市場 |
-| L1 只留 twse/tpex | 2,968 | -1,002 | 排除興櫃 166、權證／可轉債等對不到基本資料者 836 |
-| L2 正規化 | 2,968 | 0 | condition 分類、disposition_order 判斷（不過濾） |
-| L3 只留標準 5/20 分規格 | 2,636 | -332 | 排除變更交易方法(10/25分)、分盤集合競價(45/60分)、無次序資訊者 |
-| L4 排除非一般股票 | 2,453 | -183 | 存託憑證 170、創新板 12、ETF 1 |
-| L5 只留 10/12 交易日 | 2,354 | -99 | 排除颱風／休市導致公告期間未反映順延者 |
-| L6 只留已完成事件 | **2,350** | -4 | 排除 `period_end >= 今天` 的 in-flight 事件 |
+| L0 raw data | 3,970 | — | Whole market, 2020-01-01 to 2026-07-15 |
+| L1 TWSE/TPEx only | 2,968 | -1,002 | Excludes 166 emerging-board records and 836 warrants / convertibles etc. with no basic data |
+| L2 normalization | 2,968 | 0 | Condition classification, disposition order (no filtering) |
+| L3 standard 5/20-minute specification only | 2,636 | -332 | Excludes changed trading methods (10/25 minutes), split-session batch auctions (45/60 minutes) and records with no order information |
+| L4 exclude non-common stocks | 2,453 | -183 | 170 depositary receipts, 12 innovation-board stocks, 1 ETF |
+| L5 10/12 trading days only | 2,354 | -99 | Excludes periods not extended for typhoon / market closures |
+| L6 completed events only | **2,350** | -4 | Excludes in-flight events with `period_end >= today` |
 
-**最終資料集組成**：`tpex` 1,467 / `twse` 883；處置期間 10 交易日 2,132 筆、
-12 交易日 218 筆（12 日者為當沖加嚴案件）；第一次處置 1,592 筆、
-第二次以上 758 筆。共 871 檔股票，事件公告日 2020-01-02 ~ 2026-06-25。
+**Final dataset:** `tpex` 1,467 / `twse` 883; 2,132 events with a 10-trading-day period and 218 with 12 trading days (the 12-day ones are cases with tightened day-trading rules); 1,592 first dispositions and 758 second-or-later. 871 stocks in total, announcement dates 2020-01-02 to 2026-06-25.
 
-### 樣本數的兩個口徑（避免混淆）
+### Two sample counts (to avoid confusion)
 
-- **事件數 2,350**：`disposition_events_clean.csv` 的列數。
-- **交易筆數 2,340**：baseline（第 2 天進場）實際產生的交易。差額來自個別
-  股票在進場日或出場日停牌而跳過的事件——這是正確的略過，非資料錯誤。
+- **2,350 events:** rows in `disposition_events_clean.csv`.
+- **2,340 trades:** trades actually produced by the baseline (day-2 entry). The difference comes from stocks suspended on the entry or exit day, which are skipped — a correct skip, not a data error.
 
-L6 用「`period_end` 嚴格早於今天」為界，確保：(a) 不使用尚未收盤定案的當日
-價格；(b) 樣本只會因為**新處置事件發生**而變多，不會因既有事件補到出場價而
-悄悄漂移。修正前曾出現 baseline 在未改動程式下自行從 2,344 漂移到 2,349 的
-可重複性問題，即由此而來。
+L6 uses "`period_end` strictly before today" as the cut-off, which ensures (a) no use of same-day prices that are not yet final; (b) the sample grows only when **new disposition events occur**, and never drifts because an existing event receives its exit price. Before the fix, the baseline drifted from 2,344 to 2,349 trades with no code change, which is where that reproducibility problem came from.
 
 ---
 
-## 清理過程中的資料發現
+## Data findings during cleaning
 
-**`condition` 欄位有 16 種原始值，且上市與上櫃用兩套完全不同的書寫系統**
-描述同一件事（`連續三次` vs `連續3個營業日`），必須用精確對照表正規化，
-不能用字串包含比對。
+**The `condition` field has 16 raw values, and TWSE and TPEx use two completely different wording systems** for the same thing (`連續三次` vs `連續3個營業日`), so it must be normalized with an exact mapping table rather than substring matching.
 
-**`disposition_cnt` 不是「第幾次處置」**，而是該檔的歷史累計處置次數。
-真正的處置次序要從 `measure` 判斷：TWSE 用短碼（`第一次處置`／`第二次處置`），
-TPEx 用長法條文字，只能靠撮合分鐘數反推（5 分 = 第一次、20 分 = 第二次以上）。
-兩者在真股票樣本中**完全互斥、零重疊**——沒有任何一列可用來交叉校準。
+**`disposition_cnt` is not "which disposition this is"** but the stock's cumulative number of dispositions. The real disposition order must be read from `measure`: TWSE uses short codes (`第一次處置` / `第二次處置`), while TPEx uses long legal text and can only be inferred from the matching interval (5 minutes = first, 20 minutes = second or later). In real stock samples the two are **fully disjoint with zero overlap** — no row can be used to cross-calibrate them.
 
-**`TaiwanStockInfo` 不是快照表**，而是跨年份累積的多對多標籤（同一檔股票在同一天
-可有多列不同 `industry_category`），`date` 欄位是 FinMind 建檔日而非生效日。
-因此創新板判斷改用處置資料自身的 `stock_name` 後綴（`-創`／`-KY創`）——那是
-事件當下的名稱，比基本資料的時間錯位可靠。（後綴需錨定字尾，否則
-`緯創`／`群創`／`鈺創` 等一般公司會被誤殺。）
+**`TaiwanStockInfo` is not a snapshot table** but a many-to-many set of labels accumulated across years (the same stock can have several rows with different `industry_category` on the same day), and its `date` field is FinMind's record-creation date, not an effective date. The innovation-board check therefore uses the suffix of `stock_name` in the disposition data itself (`-創` / `-KY創`) — the name at the time of the event, which is more reliable than the misaligned basic data. (The suffix must be anchored to the end of the name; otherwise ordinary companies such as 緯創, 群創 and 鈺創 would be wrongly removed.)
 
-**處置期間長度由當沖加嚴決定，與處置次序無關**：當沖加嚴 ⟺ 12 交易日
-（219/222 一致），非加嚴 ⟺ 10 交易日。
+**Disposition-period length is determined by tightened day-trading rules, not by disposition order:** tightened ⟺ 12 trading days (219/222 consistent), not tightened ⟺ 10 trading days.
 
-**`TaiwanStockTradingDate` 會誤列休市日。** 2026-07-10 出現在交易日曆中，
-但以台積電、鴻海、聯發科、中華電、台泥五檔權值股交叉驗證，該日全數無價
-（全市場無交易）。全期間 1,609 個日曆交易日中，此為唯一的幽靈交易日。
-交易日曆載入時以參照股票的實際價格資料驗證並剔除此類錯誤日，否則跨越該日
-的事件 `trading_days` 會多算一天、`entry_day_index` 對位錯誤。
+**`TaiwanStockTradingDate` lists a market holiday as a trading day.** 2026-07-10 appears in the trading calendar, but a cross-check with five large stocks (TSMC, Hon Hai, MediaTek, Chunghwa Telecom, Taiwan Cement) shows no prices that day (no trading in the whole market). Out of 1,609 calendar trading days, this is the only phantom day. When the calendar is loaded, such days are validated against real prices of reference stocks and removed; otherwise events spanning that day would count one extra `trading_days` and misalign `entry_day_index`.
 
 ---
 
-## 回測方法論
+## Backtest methodology
 
-**進場**：對每筆事件，將 `period_start` ~ `period_end` 之間的交易日依序標記
-`entry_day_index = 1..trading_days`，掃描第 1 到 `trading_days - 1` 天各自作為
-進場日的績效（最後一天當進當出無意義故排除）。
+**Entry:** for each event, the trading days between `period_start` and `period_end` are labeled `entry_day_index = 1..trading_days`, and days 1 to `trading_days - 1` are each scanned as the entry day (the last day is excluded because entering and exiting on the same day is meaningless).
 
-**出場**：固定在 `period_end` 當日收盤價（未觸發停損時）。
+**Exit:** fixed at the `period_end` close (when the stop is not hit).
 
-**停損（9% 動態）**：
-- 停損線每日重算：`stop_line(t) = close(t-1) x (1 - 0.09)`
-- 觸發判斷：當日**盤中最低價** `low <= stop_line(t)`
-- 觸發成交價：當日停損線，再往下扣一次滑價
-- 未觸發則更新前一日收盤價，繼續檢查下一天；一路未觸發才抱到 `period_end`
-- 停牌（無資料）的日子跳過，不以前一日價格替代
+**Stop-loss (9% trailing):**
+- The stop line is recalculated daily: `stop_line(t) = close(t-1) x (1 - 0.09)`
+- Trigger: the day's **intraday low** `low <= stop_line(t)`
+- Fill: the day's stop line, minus one more slippage deduction
+- If not triggered, update the previous close and check the next day; hold to `period_end` only if never triggered
+- Suspended days (no data) are skipped and not replaced with the previous day's price
 
-### 進場價：收盤 → 開盤
+### Entry price: close → open
 
-早期回測（含進場日掃描）以**收盤價**進場。實際執行計畫改為**開盤價**進場後，
-兩者有系統性落差：處置期間股價傾向往上，「當天開盤買、比前一天收盤貴」，
-故開盤進場整體壓低報酬。此外開盤進場代表**進場當日整天都持有部位**，該日盤中
-低點是真實風險，故 `stop_from_entry_day=True`，進場當日即檢查停損。
+Early backtests (including the entry-day scan) entered at the **close**. After the execution plan changed to entering at the **open**, the two differ systematically: prices tend to rise during the disposition period, so "buying at today's open costs more than yesterday's close", and open entry lowers returns overall. Open entry also means **holding the position for the whole entry day**, so that day's intraday low is a real risk; hence `stop_from_entry_day=True` checks the stop from the entry day.
 
-搭配一個防呆：若進場當日開盤已跌破停損線，代表是在停損線下方買進的，不可能
-再以停損線賣出（否則停損反被記成獲利），一律改以開盤價成交。
+There is also a guard: if the entry-day open is already below the stop line, the position was bought below the stop line and cannot be sold at the stop line (otherwise the stop would be recorded as a gain), so the fill is set to the open price.
 
-### 停損模型的修正（一個重要發現）
+### Fixing the stop model (an important finding)
 
-最初版本用「收盤價跌破停損線觸發、卻以停損線價格成交」，這在邏輯上不成立——
-收盤價既然已在停損線下方，就不可能還用停損線的價格賣出。修正為「盤中低點
-觸發」後，整體平均報酬從**虛高的 3.34% 修正為 1.92%**。該假設憑空生出的
-1.92pp 假獲利，比滑價從 0.1% 拉到 1% 的影響（1.85pp）還大。
+The first version used "triggered when the close breaks the stop line, but filled at the stop-line price", which is logically impossible — if the close is already below the stop line, the stock cannot be sold at the stop-line price. After switching to "triggered by the intraday low", the overall mean return fell from **an inflated 3.34% to 1.92%**. That assumption created 1.92 pp of fake profit out of nothing, more than the effect of raising slippage from 0.1% to 1% (1.85 pp).
 
-同時停損從 2% 固定放寬為 9% 動態：2% 對波動 10%+ 的處置股而言不是風控而是
-隨機出場，觸發率 52.5%、中位數報酬直接等於停損值（-2.54%）。改為 9% 後
-觸發率降至 31.7%，中位數由負轉正。
+At the same time the stop was widened from a fixed 2% to a 9% trailing stop: for disposition stocks that move 10%+, a 2% stop is not risk control but a random exit, with a 52.5% hit rate and a median return equal to the stop (−2.54%). With 9% the hit rate fell to 31.7% and the median turned positive.
 
-### 跳空調整（`gap_adjusted`）
+### Gap adjustment (`gap_adjusted`)
 
-停損出場中有 18.5% 是開盤即已跳空跌破停損線，此時不可能在停損線成交。
-此模式改以 `min(停損線, 當日開盤價)` 成交，用來量化「停損線成交」假設的
-樂觀程度。（此為前版 9% 停損期的分析；現行 baseline 已無停損。）
+18.5% of stop exits had already gapped below the stop line at the open, where a fill at the stop line is impossible. This mode fills at `min(stop line, day's open)` to measure how optimistic the "fill at the stop line" assumption is. (This analysis is from the earlier 9% stop period; the current baseline has no stop.)
 
-### 已測試的前版本：9% 動態停損（現已移除）
+### Previously tested version: 9% trailing stop (now removed)
 
-現行 baseline **不設停損**（持有至 `period_end`）。在此之前曾以 9% 動態停損
-（每日以前一日收盤重算停損線、盤中低點觸發、進場當日即檢查）作為 baseline，
-後經比較後移除。兩版並列（其餘參數相同：第 5 天開盤價進場、滑價 0.1%）：
+The current baseline **has no stop** (hold to `period_end`). Before that, a 9% trailing stop (stop line recalculated from the previous close each day, triggered by the intraday low, checked from the entry day) was the baseline; it was removed after comparison. The two versions side by side (other parameters identical: day-5 open entry, 0.1% slippage):
 
-| 版本 | 樣本數 | 勝率% | 平均% | 中位數% | 平均pnl_ntd | 總pnl_ntd | 平均持有天數 |
+| Version | Trades | Win rate % | Mean % | Median % | Mean P&L (NT$) | Total P&L (NT$) | Mean holding days |
 |---|---|---|---|---|---|---|---|
-| 9% 動態停損（前版本） | 2,340 | 50.7 | 2.10 | 0.24 | 20,962 | 49,051,098 | 5.07 |
-| **無停損（現行 baseline）** | 2,340 | 59.8 | **3.65** | 2.88 | 36,524 | 85,465,816 | 6.19 |
+| 9% trailing stop (earlier version) | 2,340 | 50.7 | 2.10 | 0.24 | 20,962 | 49,051,098 | 5.07 |
+| **No stop (current baseline)** | 2,340 | 59.8 | **3.65** | 2.88 | 36,524 | 85,465,816 | 6.19 |
 
-**移除停損的理由**：對每筆交易的 `pnl差值 = 無停損 − 有停損` 做**配對 t 檢定**
-（2,340 筆，1,224 筆兩版結果相同）——雖然差異在統計上不顯著（p≈0.15、
-95% CI 含 0），但點估計與機制一致地指向「移動停損在這種高波動、傾向上漲的
-處置股上，砍掉的贏家比擋掉的輸家更多」。以「只有一方停損」的 588 筆拆解：
-只有停損版出場的 310 筆，在無停損下最終平均 **+8.24%**（是被提早砍掉的贏家）；
-只有無停損版下跌到 -9% 的 278 筆才是真虧損（平均 -3.03%）。前者數量多於後者，
-故移除停損整體較優。
+**Why the stop was removed:** a **paired t-test** on each trade's `P&L difference = no stop − with stop` (2,340 trades, 1,224 identical in both versions) — the difference is not statistically significant (p≈0.15, 95% CI includes 0), but the point estimate and the mechanism consistently point to "on these volatile, upward-drifting disposition stocks, a trailing stop cuts more winners than it saves losers". Splitting the 588 trades where only one version stopped out: the 310 trades that stopped out only in the stop version end at **+8.24%** on average without a stop (winners cut early); only the 278 trades that fell to −9% only in the no-stop version are real losses (mean −3.03%). The first group is larger, so removing the stop is better overall.
 
-**代價是尾部風險**：無停損下最壞 30 筆平均 -33%，9% 停損可壓到 -10%。最壞單筆
-多為真實崩跌（2020 投機生技股如合一、中天、杏國約 -40%）。另有 1 筆
-（2924 東凌-KY，2022-03）顯示 -100%，經查為**資料錯誤**——該股 period_end
-當日（2022-03-17）OHLC 記為 0，實際前後日均在 34 元正常交易、未下市（同代號
-後更名宏太-KY）。此假象拉低無停損平均約 0.04pp，影響極小，故保留於數字中。
+**The cost is tail risk:** without a stop the worst 30 trades average −33%; a 9% stop cuts that to −10%. The worst single trades are mostly real crashes (speculative biotech stocks in 2020, such as 合一, 中天 and 杏國, around −40%). One trade (2924 Tung Ling-KY, 2022-03) shows −100%, which turned out to be a **data error**: its `period_end` OHLC (2022-03-17) is recorded as 0, while it actually traded normally around NT$34 on the days before and after and was not delisted (the same code was later renamed 宏太-KY). This artifact lowers the no-stop mean by about 0.04 pp, which is tiny, so it is left in the numbers.
 
-### 停損基準：每日重算 vs 進場價固定（已測試的替代方案，屬前版停損期）
+### Stop basis: daily reset vs fixed at entry (tested alternative, from the earlier stop period)
 
-現行 baseline 的停損線每日重算（`trailing_daily`），跟著前一日收盤價走。
-另測試一個對照組 `entry_fixed`：停損線全程固定為 `entry_price x (1 - 0.09)`，
-不隨股價變動。除停損基準外，其餘參數一律沿用 baseline（第 5 天開盤價進場、
-進場當日即檢查停損、9% 停損）。
+The current baseline resets the stop line daily (`trailing_daily`), following the previous close. A comparison group `entry_fixed` was also tested: the stop line stays at `entry_price x (1 - 0.09)` for the whole trade and does not move with the price. All other parameters follow the baseline (day-5 open entry, stop checked from the entry day, 9% stop).
 
-| 停損基準 | 樣本數 | 勝率% | 停損觸發率% | 平均% | 中位數% | 平均持有天數 | 平均pnl_ntd | 總pnl_ntd |
+| Stop basis | Trades | Win rate % | Stop hit rate % | Mean % | Median % | Mean holding days | Mean P&L (NT$) | Total P&L (NT$) |
 |---|---|---|---|---|---|---|---|---|
-| `trailing_daily`（每日重算，**baseline**） | 2,340 | 50.7 | 37.1 | 2.10 | 0.24 | 5.07 | 20,962 | 49,051,098 |
-| `entry_fixed`（進場價固定） | 2,340 | 50.8 | 35.7 | 2.29 | 0.31 | 5.09 | 22,947 | 53,696,401 |
+| `trailing_daily` (daily reset, **baseline**) | 2,340 | 50.7 | 37.1 | 2.10 | 0.24 | 5.07 | 20,962 | 49,051,098 |
+| `entry_fixed` (fixed at entry) | 2,340 | 50.8 | 35.7 | 2.29 | 0.31 | 5.09 | 22,947 | 53,696,401 |
 
-**機制**：`entry_fixed` 的停損線固定在進場價下方 9%，不會隨股價上漲往上抬，
-因此不會提早砍到還在賺錢的部位；`trailing_daily` 的移動停損會跟著股價走，
-一個大賺的部位只要從近期高點回檔 9% 就會被停損出場。
+**Mechanism:** the `entry_fixed` stop sits 9% below the entry price and does not rise with the price, so it never cuts a position early while it is still profitable; the `trailing_daily` stop follows the price, so a big winner is stopped out as soon as it pulls back 9% from its recent high.
 
-以「只有一方觸發停損」的 588 筆交易為例，這個差異看得很清楚：
+The 588 trades where only one version stops out show the difference clearly:
 
-- **只有 `trailing_daily` 停損的 310 筆**，在 `entry_fixed` 下最終**平均 +8.24%**
-  ——它們是**贏家**，被移動停損在回檔時提早砍掉。
-- **只有 `entry_fixed` 停損的 278 筆**，在 `trailing_daily` 下最終**平均 -3.03%**
-  ——它們是**真虧損**（緩跌到 -9%），移動停損的線跟著下滑而沒抓到。
+- **The 310 trades stopped only by `trailing_daily`** end at **+8.24% on average** under `entry_fixed` — they are **winners** cut early by the trailing stop during pullbacks.
+- **The 278 trades stopped only by `entry_fixed`** end at **−3.03% on average** under `trailing_daily` — they are **real losses** (a slow slide to −9%) that the trailing stop missed because its line slid down too.
 
-也就是說，兩種停損抓的是不同族群：`trailing_daily` 傾向砍掉回檔的贏家，
-`entry_fixed` 傾向抓住緩跌的輸家。`entry_fixed` 的名目報酬略高（+0.19pp），
-但差異微小、量級不足以支持切換。
+In other words, the two stops catch different groups: `trailing_daily` tends to cut winners in pullbacks, and `entry_fixed` tends to catch slow-sliding losers. `entry_fixed` has a slightly higher nominal return (+0.19 pp), but the difference is small and not large enough to justify switching.
 
-> **`entry_fixed` 為已測試的替代方案，目前 baseline 維持 `trailing_daily` 不變。**
-> 值得在日後與其他改動（例如放寬停損、變更出場邏輯）合併時重新評估。
+> **`entry_fixed` is a tested alternative; the baseline at the time kept `trailing_daily`.** It is worth re-evaluating together with other changes in the future (for example a wider stop or a different exit rule).
 
 ---
 
-## 進場時機分析
+## Entry-timing analysis
 
-> **注意（與現行 baseline 的關係）：** 本節記錄的是進場日選擇的**演變過程**，
-> 圖表與數字來自前一版（9% 停損、部分為收盤價進場）的全樣本掃描，當時據此
-> 選定第 5 天。**現行 baseline 已改為無停損、第 2 天進場**——在無停損下整體
-> 樣本第 2 天平均報酬與總 pnl 略高於第 5 天，且三組分級掃描中各組最佳進場日
-> 都落在第 2~3 天。以下段落保留作為決策軌跡，其「選第 5 天」的結論已被取代。
+> **Note (relation to the current baseline):** this section records **how the entry-day choice evolved**. Its charts and numbers come from full-sample scans of the earlier version (9% stop, partly close-price entry), on which day 5 was chosen at the time. **The current baseline is no stop, day-2 entry** — without a stop, day 2 has a slightly higher mean return and total P&L than day 5 for the whole sample, and in the three-group scans every group's best entry day is day 2 or 3. The paragraphs below are kept as a decision trail; their "choose day 5" conclusion has been superseded.
 
-> 下列圖表以收盤價進場、全進場日掃描的版本產生，用於呈現進場時機的形狀。
+> The charts below come from the close-price entry, full entry-day scan version and show the shape of entry timing.
 
-### 第 2~6 天最佳，且彼此無統計顯著差異
+### Days 2–6 are best, with no statistically significant difference among them
 
-![進場時機對平均報酬率的影響](charts/entry_return_by_day.png)
+![Mean return by entry day](charts/entry_return_by_day.png)
 
-收盤價進場下，第 4 天平均 2.61% 為名目最高，但**第 2~6 天的 95% 信賴區間
-彼此重疊**（2.20~2.61%，區間半寬 0.44~0.54pp），統計上分不出高下。誠實的
-結論是「第 2~6 天之間看不出差異」，不是「第 4 天最好」。兩端則明顯較差：
-第 1 天曝險久、停損率高達 53.5%；第 9 天以後只剩 2 天曝險，吃不到行情。
+With close-price entry, day 4 has the highest nominal mean (2.63%), but **the 95% confidence intervals of days 2–6 overlap** (2.20–2.63%, half-widths 0.44–0.54 pp), so they cannot be ranked statistically. The honest conclusion is "no difference among days 2–6", not "day 4 is best". Both ends are clearly worse: day 1 has the longest exposure and a 53.5% stop rate; from day 9 on only about 2 days of exposure remain, too few to capture the move.
 
-### 停損觸發率隨進場日的變化（機械性）
+### Stop hit rate by entry day (mechanical)
 
-![勝率與停損觸發率隨進場日的變化](charts/entry_winrate_stoprate.png)
+![Win rate and stop-loss hit rate by entry day](charts/entry_winrate_stoprate.png)
 
-停損觸發率隨進場日單調遞減（越晚進場曝險越少），勝率反向緩升。最佳進場
-時機落在中段，正是這兩股力量抵消的結果。
+The stop hit rate falls monotonically with the entry day (later entry means less exposure), while the win rate rises slowly. The best entry timing sits in the middle, where these two forces offset each other.
 
-### 最佳進場日會隨進場價格基準改變
+### The best entry day changes with the entry-price basis
 
-以**開盤價進場（當日即檢查停損）**重跑全進場日掃描後，最佳點右移：
+Re-running the full entry-day scan with **open-price entry (stop checked from the entry day)** shifts the best day later:
 
-| entry_day_index | 開盤_平均% | 開盤排名 | 收盤_平均% | 收盤排名 | 開盤-收盤 |
+| entry_day_index | Open: mean % | Open: rank | Close: mean % | Close: rank | Open − close |
 |---|---|---|---|---|---|
 | 1 | 0.69 | 11 | 1.67 | 7 | -0.98 |
 | 2 | 1.31 | 8 | 2.20 | 5 | -0.89 |
@@ -285,77 +194,53 @@ TPEx 用長法條文字，只能靠撮合分鐘數反推（5 分 = 第一次、2
 | 10 | 1.39 | 7 | 0.99 | 9 | +0.40 |
 | 11 | 1.01 | 10 | -0.00 | 11 | +1.01 |
 
-收盤版第 4 天名目最高、開盤版第 5 天名目最高。差異來自處置期間的**動能**：
-早進場時「開盤價比前一天收盤貴」的懲罰最重（第 1 天 -0.98pp、第 2 天 -0.89pp），
-越晚該懲罰越小甚至轉為紅利，因而把最佳點往後推。**這代表進場日的選擇會受
-進場價格基準影響，不是固定不變的。**
+The close version peaks nominally on day 4 and the open version on day 5. The difference comes from **momentum** during the disposition period: the penalty of "the open costs more than the previous close" is largest for early entry (day 1 −0.98 pp, day 2 −0.89 pp) and shrinks or even turns into a bonus later, which pushes the best day later. **So the entry-day choice depends on the entry-price basis and is not fixed.**
 
-### 為何前一版 baseline 曾選第 5 天（已改為第 2 天）
+### Why the earlier baseline chose day 5 (now changed to day 2)
 
-> 以下為前一版（9% 停損）的選擇理由，**現行 baseline 已改為第 2 天**（見本節
-> 開頭注意）。保留作為決策軌跡。
+> The reasoning below is for the earlier version (9% stop); **the current baseline uses day 2** (see the note at the start of this section). It is kept as a decision trail.
 
-- 開盤進場下第 5 天名目報酬最高（2.10%），但與第 3~8 天（1.74%~1.94%）的差距
-  全都落在統計雜訊範圍內——單筆報酬標準差約 12%，遠大於這些組間差異。
-  選第 5 天**不是因為它被證明統計上最優**。
-- 在報酬彼此相當的前提下，選第 5 天而非第 4 天是為了**資金效率**：晚一天進場、
-  持有天數較短（5.07 vs 5.60 天），資金週轉較快。
-- 可確定的只有：此中段區帶顯著優於第 1 天（停損率 53.5%）與第 9 天之後
-  （曝險不足）。
+- With open entry, day 5 has the highest nominal return (2.10%), but its gap to days 3–8 (1.74%–1.94%) is all within statistical noise — the single-trade standard deviation is about 12%, far larger than these differences. Day 5 was **not chosen because it was proven statistically best**.
+- With returns this close, day 5 was chosen over day 4 for **capital efficiency**: entering a day later shortens the holding period (5.07 vs 5.60 days) and turns capital over faster.
+- What is certain is only that this middle band is clearly better than day 1 (53.5% stop rate) and day 9 onward (too little exposure).
 
-（後續改用第 2 天：無停損下整體第 2 天平均 4.00% 略高於第 5 天 3.65%、總 pnl
-+9.6%，且更貼近三組各自的最佳進場區間；代價是平均持有天數較長。）
+(Day 2 was later adopted: without a stop, the overall day-2 mean of 4.00% is slightly above day 5's 3.65% and total P&L is 9.6% higher, and it is closer to each group's best entry range; the cost is a longer average holding period.)
 
 ---
 
-## Sharpe Ratio 為何暫不提供
+## Why no Sharpe ratio is reported yet
 
-現行以「每日實現損益 / 每日名目曝險」計算 Sharpe 的算法，直接套用會得到
-不可信的高值（曾算出 5.47），因為：
-1. 每個序列點是平均約 6 個交易日的**持有報酬**，卻被當成單日報酬乘 √252 年化；
-2. 每個出場日跨多筆事件平均，稀釋了標準差；
-3. 沒有出場的日子不計入序列，等於刪掉了「沒賺沒賠」的波動。
+Applying the current Sharpe calculation, "daily realized P&L / daily nominal exposure", gives an unreliably high value (5.47 at one point), because:
+1. each point in the series is a **holding-period return** of about 6 trading days on average, yet it is treated as a daily return and annualized with √252;
+2. each exit day averages several events, which dilutes the standard deviation;
+3. days without exits are left out of the series, which removes the "no gain, no loss" days.
 
-要得出可信數字，需建立涵蓋每一個交易日、計入**未平倉部位市值變動**的完整
-每日權益曲線，並以真實資金上限決定同時可持有的檔數（這會撞上圈存全額預收
-的限制）。此事尚未完成。
+A credible number needs a full daily equity curve that covers every trading day and includes **mark-to-market changes in open positions**, with the number of simultaneous positions set by a real capital limit (which runs into the full-prepayment requirement). This has not been done yet.
 
 ---
 
 ## 2026/07/20 – 2026/07/26
 
-> 以下各節（款號組合分析、第一款方向拆分、第 2／11 款方向排除結論）為本週
-> 新增的研究內容。此標題以上的章節為前一週（或更早）的既有內容。
+> The sections below (clause combinations, first-clause direction split, conclusions on excluding clause 2 / 11 directions) are research added this week. The sections above this heading are earlier content.
 
-## 款號組合分析
+## Clause combinations
 
-處置事件由注意股「款號」觸發（第 1~8 款，見 `analyze_clauses.py`）。以事件
-公告時已存在的歷史注意股紀錄反推款號集合——**無 look-ahead**（回溯窗口內的
-注意紀錄早於處置公告）。標記結果存於 `data/disposition_events_with_clauses.csv`。
+Disposition events are triggered by attention-stock "clauses" (clauses 1–8, see `analyze_clauses.py`). The clause set is reconstructed from attention records that already existed when the event was announced — **no look-ahead** (the attention records in the look-back window precede the disposition announcement). Labeled results are saved in `data/disposition_events_with_clauses.csv`.
 
-### 單一款號 vs 組合：第 6 款可能是「搭配型」增強因子
+### Single clause vs combinations: clause 6 may be a "companion" enhancer
 
-單一款號邊際表現（現行 baseline：第 2 天、開盤、無停損；允許重疊）中，
-第 6 款（本益比／股價淨值比異常）平均 5.63%、第 2 款 5.56% 最突出。但攤開成
-**具體組合**後有個關鍵發現：
+Among single-clause marginal results (current baseline: day 2, open, no stop; overlaps allowed), clause 6 (abnormal P/E or P/B) at 5.63% and clause 2 at 5.56% stand out. But breaking them into **specific combinations** shows a key finding:
 
-- **單獨只命中第 6 款的 147 筆，平均只有 3.37%**（組合 `(6)`），
-  明顯低於「含第 6 款」的邊際數字 5.63%。
-- 差距來自第 6 款**與其他款同時出現**的組合被拉高：`(1,6)` 14.70%、
-  `(1,4,6)` 6.68%、`(2,6)` 5.12%、`(2,4,6)`、`(4,6)` 6.59% 等。
+- **The 147 trades that hit only clause 6 average just 3.37%** (combination `(6)`), clearly below clause 6's marginal 5.63%.
+- The gap comes from combinations where clause 6 **appears together with other clauses**: `(1,6)` 14.70%, `(1,4,6)` 6.68%, `(2,6)` 5.12%, `(2,4,6)`, `(4,6)` 6.59% and so on.
 
-也就是說，第 6 款的高邊際報酬有相當部分是「第 6 款搭配其他款一起出現」時
-才強，**單獨出現(只有第 6 款)並沒有特別好**。這暗示第 6 款可能是「搭配型」
-增強因子，而非單獨有效的訊號。（注意：多數多款組合樣本數偏小，見下表
-交易次數欄自行判斷可信度。）
+That is, much of clause 6's high marginal return comes from cases where it appears together with other clauses; **on its own (clause 6 only) it is not especially good**. This suggests clause 6 may be a "companion" enhancer rather than a signal that works alone. (Note: most multi-clause combinations have small samples; judge reliability from the trade-count column below.)
 
-### 完整組合表（41 種，按總 pnl_ntd 由高到低）
+### Full combination table (41 combinations, by total P&L, high to low)
 
-損益比 = 獲利交易平均獲利 ÷ 虧損交易平均虧損（絕對值），以 pnl_ntd 計；
-`inf` = 全部獲利無虧損、`0` = 全部虧損無獲利（多為交易次數 1~3 的組合）。
-完整資料另存 `data/clause_combo_table.csv`。
+Profit/loss ratio = average gain of winning trades ÷ average loss of losing trades (absolute), in P&L (NT$); `inf` = all winners, `0` = all losers (mostly combinations with 1–3 trades). Full data in `data/clause_combo_table.csv`.
 
-| 組合 | 交易次數 | 總pnl_ntd | 平均pnl_ntd | 平均% | 中位數% | 勝率% | 損益比 |
+| Combination | Trades | Total P&L (NT$) | Mean P&L (NT$) | Mean % | Median % | Win rate % | P/L ratio |
 |---|---|---|---|---|---|---|---|
 | (1) | 1,850 | 68,711,549 | 37,141 | 3.71 | 2.22 | 57.0 | 1.38 |
 | (6) | 147 | 4,956,161 | 33,715 | 3.37 | 3.02 | 63.9 | 1.30 |
@@ -399,170 +284,110 @@ TPEx 用長法條文字，只能靠撮合分鐘數反推（5 分 = 第一次、2
 | (1,4) | 5 | -338,444 | -67,689 | -6.77 | -4.74 | 0.0 | 0 |
 | (1,2,3,4) | 16 | -650,334 | -40,646 | -4.06 | -4.13 | 31.2 | 0.81 |
 
-（另有 2 筆事件查無對應注意紀錄、無款號組合，未列入表中。）
+(Two more events have no matching attention record and no clause combination, so they are not in the table.)
 
-### 第 6 款「含 vs 不含」獨立雙樣本檢定
+### Clause 6 "with vs without": independent two-sample tests
 
-以全部 2,340 筆分「含第 6 款 vs 不含」兩獨立組（非成對）：含第 6 款 280 筆
-平均 5.63%、不含 2,060 筆平均 3.78%，差 +1.85pp。Welch t-test p=0.028、
-Mann-Whitney U p=0.0096，**兩種檢定皆顯著**——第 6 款是統計上站得住的報酬
-增強因子。對照第 2 款（含 225 筆 5.56% vs 不含 3.84%，差 +1.72pp）：
-Welch p=0.103、Mann-Whitney p=0.135，**皆未達顯著**。兩款點估計相近，但
-只有第 6 款經得起檢定。
+All 2,340 trades are split into two independent groups, with and without clause 6 (not paired): 280 trades with clause 6 average 5.63% and 2,060 without average 3.78%, a difference of +1.85 pp. Welch t-test p=0.028 and Mann-Whitney U p=0.0096: **both tests are significant** — clause 6 is a statistically defensible return enhancer. For comparison, clause 2 (225 trades at 5.56% vs 3.84% without, a difference of +1.72 pp) has Welch p=0.103 and Mann-Whitney p=0.135: **neither is significant**. The two clauses have similar point estimates, but only clause 6 survives the tests.
 
-### 第一款方向拆分：漲觸發 vs 跌觸發（目前最強的發現）
+### First-clause direction split: up triggers vs down triggers (the strongest finding so far)
 
-第一款是「累積漲跌幅異常」，方向可從注意股 raw_info 原文乾淨辨識——每筆
-第一款注意紀錄都明確寫「漲幅」或「跌幅」（TWSE/TPEx 各數千筆，0 筆兩者
-都有、0 筆都沒有）。join 到有第一款的處置事件後，可明確分向的 2,052 筆中
-**漲:跌 ≈ 1,873:179（約 91%:9%）**。以現行 baseline（第 2 天、開盤、無停損）
-分別計算績效：
+Clause 1 is "abnormal cumulative price change", and its direction can be read cleanly from the attention-stock raw_info text — every clause-1 attention record explicitly says "gain" (漲幅) or "decline" (跌幅) (thousands of records each on TWSE/TPEx, with 0 containing both and 0 containing neither). After joining to disposition events with clause 1, the 2,052 events with a clear direction split **up:down ≈ 1,873:179 (about 91%:9%)**. Results under the current baseline (day 2, open, no stop):
 
-| 組 | 交易次數 | 總pnl_ntd | 平均pnl_ntd | 平均% | 中位數% | 勝率% | 損益比 |
+| Group | Trades | Total P&L (NT$) | Mean P&L (NT$) | Mean % | Median % | Win rate % | P/L ratio |
 |---|---|---|---|---|---|---|---|
-| 漲觸發 | 1,865 | 64,514,978 | 34,592 | 3.46 | 2.02 | 56.0 | 1.37 |
-| **跌觸發** | 178 | 16,410,942 | **92,196** | **9.22** | **7.98** | **71.9** | 1.69 |
+| Up trigger | 1,865 | 64,514,978 | 34,592 | 3.46 | 2.02 | 56.0 | 1.37 |
+| **Down trigger** | 178 | 16,410,942 | **92,196** | **9.22** | **7.98** | **71.9** | 1.69 |
 
-**跌觸發（暴跌後被處置的股票，做多買反彈）平均 9.22%、中位數 7.98%、
-勝率 71.9%，全面優於漲觸發約 2.7 倍**，且中位數同步高（非右尾撐起）。
+**Down triggers (stocks disposed after a crash, buying the rebound) average 9.22%, with a median of 7.98% and a 71.9% win rate, about 2.7 times better than up triggers across the board**, and the median is high too (not driven by the right tail).
 
-**下檔檢查（跌觸發最差 20 筆）：** 最壞單筆 -35.95%（杏國，2020 生技崩盤那批），
-但只有前 4 筆超過 -29%，第 20 筆已是 -8%；沒有 -100% 這類資料錯誤或歸零。
-下檔量級與整體策略的最壞案例相近，但這組平均報酬高一倍多——**高報酬不是靠
-壓低尾部風險換來的**。
+**Downside check (worst 20 down-trigger trades):** the worst single trade is −35.95% (杏國, in the 2020 biotech crash), but only the first 4 exceed −29%, and the 20th is already −8%; there are no −100% data errors or wipe-outs. The downside is similar in size to the worst cases of the overall strategy, while this group's mean return is more than double — **the high return is not bought by taking more tail risk**.
 
-**分散度驗證（跌觸發特別小心，因只有 178 筆）：**
+**Diversification check (extra care for down triggers, with only 178 trades):**
 
-- 178 筆交易來自 **127 檔不同公司**（非少數幾檔反覆），出現 1 次的有 94 檔
-  （74%）、2 次以上僅 33 檔；唯一極端值是金麗科（3228）出現 9 次。
-- 拿掉出現最多的金麗科／杏國／得利影（15 筆）後，剩 163 筆平均**不降反升到
-  10.81%**、中位數 9.15%——這三檔正是下檔榜常客、屬負貢獻，可見 9.22% 不依賴
-  任何單一標的。
-- 最保守的「每檔只取一筆事件」（127 檔）平均仍有 **8.97%**、中位數 7.25%。
+- The 178 trades come from **127 different companies** (not a few repeated names): 94 appear once (74%) and only 33 appear twice or more; the only extreme case is 3228 (金麗科) with 9 appearances.
+- Removing the three most frequent names (金麗科 / 杏國 / 得利影, 15 trades) leaves 163 trades whose mean **rises to 10.81%** (median 9.15%) — these three are regulars of the worst list and contribute negatively, so the 9.22% does not depend on any single name.
+- The most conservative version, "one event per stock" (127 stocks), still averages **8.97%** (median 7.25%).
 
-> **這是目前為止樣本可信度最高、效果最明顯的發現**：訊號明確（漲跌方向可從
-> 原文 100% 辨識、無 look-ahead）、效果大（跌觸發平均報酬約為漲觸發 2.7 倍）、
-> 且通過分散度與下檔檢驗。**值得後續考慮是否納入實際下單邏輯**（例如只做或
-> 加碼跌觸發）。此處僅記錄，尚未據此修改 BASELINE_CONFIG——跌觸發樣本
-> 178 筆仍偏小，正式納入前建議再看跨年份／跨市場的穩定度。
+> **This is the finding with the most credible sample and the clearest effect so far:** the signal is explicit (direction can be read from the text 100% of the time, no look-ahead), the effect is large (down triggers return about 2.7 times up triggers), and it passes the diversification and downside checks. **It is worth considering for the actual order logic later** (for example trading only, or adding size on, down triggers). It is only recorded here and has not changed BASELINE_CONFIG — 178 down-trigger trades is still small, and stability across years and markets should be checked before adopting it.
 
-### 其他款號的方向拆分：查證後排除
+### Direction splits for other clauses: excluded after checking
 
-依官方要點，第 1~5、7 款的判定基礎理論上都含收盤價漲跌%，可能都有方向。
-但**親眼查注意股 raw_info 原文後，只有第 1 款能拆出有意義的跌側**。逐款結論：
+According to the official rules, clauses 1–5 and 7 are in theory all based on percentage changes in the closing price and may all have a direction. But **after reading the attention-stock raw_info text directly, only clause 1 yields a meaningful down side**. Clause by clause:
 
-- **第 2 款（期間起迄漲跌幅）**：文字確實寫「漲幅／跌幅」可辨識，但**實際
-  資料 100% 只在上漲側觸發**——TWSE 2,761 筆、TPEx 2,728 筆全含漲幅、
-  **0 跌幅**；join 到我們 226 筆有第 2 款的事件也全是漲。**無跌側可拆。**
-- **第 3、4、5 款**：實際判定文字分別是**成交量放大／週轉率／券商買賣比率**
-  （量級或券商方向），**不是價格漲跌**，無漲/跌方向可言（TPEx 有時把漲幅
-  綁進同款文字，但那是複合條件、非該款基礎）。第 5 款可用「券商買進 vs
-  賣出」拆，但語意不等同價格方向。
-- **第 11 款（起迄兩日價差）**：**兩所寫法不同**——TWSE 以「當日收盤價為
-  最近六日**最高者／最低者**」表方向（可辨識），TPEx 只有絕對價差（無方向）。
-  但納入標記 join 到事件後，**跌側（最低者）只有 7 筆**（漲側最高者 85 筆），
-  樣本太小不可比。因價差創新低被列注意的股票很少累積到被處置。
+- **Clause 2 (change from start to end of period):** the text does say "gain/decline" and is identifiable, but **in the actual data it triggers only on the up side, 100% of the time** — all 2,761 TWSE and 2,728 TPEx records are gains, **0 declines**; all 226 of our events with clause 2 are also gains. **There is no down side to split.**
+- **Clauses 3, 4, 5:** the actual criteria are **volume expansion / turnover / broker buy-sell ratio** (size or broker direction), **not price direction**, so there is no up/down (TPEx sometimes bundles the gain into the same clause text, but that is a compound condition, not the clause's basis). Clause 5 could be split by "broker buying vs selling", but that is not the same as price direction.
+- **Clause 11 (price difference between the first and last day):** **the two exchanges word it differently** — TWSE expresses direction as "today's close is the **highest / lowest** of the last six days" (identifiable), while TPEx gives only the absolute difference (no direction). After tagging and joining to events, **the down side (lowest) has only 7 events** (85 on the up side), too few to compare. Few stocks put on attention for a new low in price difference ever reach disposition.
 
-| 款 | 能拆方向？ | 我們事件的方向分布 | 可用？ |
+| Clause | Direction splittable? | Direction split of our events | Usable? |
 |---|---|---|---|
-| 第 1 款 | 是（漲幅／跌幅） | 漲 1,873 / 跌 179 | ✅ 唯一可拆 |
-| 第 2 款 | 是（漲幅／跌幅） | 漲 226 / 跌 0 | ❌ 無跌側 |
-| 第 3／4／5 款 | 否（量能／週轉／券商） | — | ❌ 非價格方向 |
-| 第 11 款（TWSE） | 是（最高者／最低者） | 漲 85 / 跌 7 | ❌ 跌側太小 |
-| 第 11 款（TPEx） | 否（純價差） | — | ❌ 無方向 |
+| Clause 1 | Yes (gain / decline) | up 1,873 / down 179 | ✅ the only one |
+| Clause 2 | Yes (gain / decline) | up 226 / down 0 | ❌ no down side |
+| Clauses 3/4/5 | No (volume / turnover / broker) | — | ❌ not price direction |
+| Clause 11 (TWSE) | Yes (highest / lowest) | up 85 / down 7 | ❌ down side too small |
+| Clause 11 (TPEx) | No (pure price difference) | — | ❌ no direction |
 
-**結論：方向拆分這條路，實質上只有第一款走得通。** 這也是上市／上櫃需分開
-處理的又一例（第 11 款 TWSE 可拆、TPEx 不可拆）。
+**Conclusion: in practice, only clause 1 works for direction splits.** It is another example of why TWSE and TPEx must be handled separately (clause 11 can be split on TWSE but not on TPEx).
 
 ---
 
-## 早期做多訊號探索：連兩天第一款
+## Early long signal exploration: two consecutive days of clause 1
 
-> # ⚠️ 本節結論已被推翻，見章節末的「**後續更正：進場價 bug 與訊號證偽**」
+> # ⚠️ The conclusions of this section have been overturned; see "**Later correction: entry-price bug and disproof of the signal**" at the end of the section
 >
-> 本節以下的所有績效數字（勝率 72~74%、中位數 6.2~6.4%）都建立在一個錯誤的
-> 進場價假設上，**已證偽、不可引用**。內容原樣保留作為研究記錄，更正說明附於
-> 本章節最後。
+> Every result below (win rate 72–74%, median 6.2–6.4%) rests on a wrong entry-price assumption, **has been disproved and must not be cited**. The content is kept as is as a research record, with the correction at the end of the section.
 
-> **性質：探索性、獨立於主策略。** 程式碼在 job tmp（`liansan_long.py` /
-> `liansan_long_net.py`）**未進 repo**，未動 `BASELINE_CONFIG` / `event_backtest.py`。
-> 主策略是「處置公告後進場、持有約 9 天」；這條訊號是它的**提早進場版**——
-> 不等處置公告，在升級途中就進場，只持有 1 天。以下數字純屬探索，正式使用前
-> 需另建可重複執行的程式碼。
+> **Status: exploratory and independent of the main strategy.** The code lives in job tmp (`liansan_long.py` / `liansan_long_net.py`), **not in the repository**, and does not touch `BASELINE_CONFIG` / `event_backtest.py`. The main strategy is "enter after the disposition announcement and hold about 9 days"; this signal is its **early-entry version** — entering during the escalation without waiting for the announcement, and holding one day. All numbers below are exploratory; reproducible code would need to be built before any formal use.
 
-### 背景動機與第一款門檻重建
+### Motivation and reconstructing the clause-1 threshold
 
-三種**做空**思路（預估處置放空、尾盤判斷放空、市場躲處置
-放空），第一步先驗證「第一款門檻能否用每日收盤資料自行重建」。找到官方確切
-公式（臺灣證券交易所公布或通知注意交易資訊暨處置作業要點第四條）：
+Three **short** ideas (shorting expected dispositions, shorting on closing-auction judgment, shorting stocks that dodge disposition) started with a first step: check whether the clause-1 threshold can be reconstructed from daily closes. The exact official formula was found (TWSE rules on announcing or notifying attention-stock trading information and disposition, Article 4):
 
-- **條件 A**：最近 6 個營業日累積收盤價漲跌 % **超過 32%**。
-- **條件 B**：累積漲跌 % **超過 25%**，且 6 日內起訖兩日收盤價**價差達 50 元**以上。
-- 兩者都還需與**全體有價證券平均**及**同類（同產業）平均**的差幅**皆達 20 個
-  百分點**以上。
+- **Condition A:** the cumulative closing-price change over the last 6 business days **exceeds 32%**.
+- **Condition B:** the cumulative change **exceeds 25%** and the closing-price difference between the first and last of the 6 days is **at least NT$50**.
+- Both also require a difference of **at least 20 percentage points** from both the **average of all securities** and the **average of the same industry**.
 
-以 2023 年 TWSE 驗證（含還原股價、初次上市無漲跌幅期間、收盤<5 元、本益比
-<0 或≥60 不納入同類比較等**四個官方除外情形**）：**約 90% 召回 / 58% 精確**。
-殘留誤差診斷為**「全體平均」母體簡化**與 cum6 邊界計算的 1~2pp 小落差（另有
-公告日 ±1~2 天偏移佔誤判近四成），**不是門檻或公式錯**。基準日確認為「今日 vs
-6 個交易日前收盤」。
+Validated on 2023 TWSE data (including the **four official exclusions**: adjusted prices, IPO periods without price limits, closes below NT$5, and P/E < 0 or ≥ 60 excluded from the industry comparison): **about 90% recall / 58% precision**. The residual error was diagnosed as a **simplification of the "all securities average" population** and a 1–2 pp boundary difference in cum6 (plus announcement-date offsets of ±1–2 days, which account for nearly 40% of misclassifications) — **not an error in the threshold or the formula**. The base date was confirmed as "today vs the close 6 trading days earlier".
 
-### 假說一：「尾盤做價躲處置」——負向結果
+### Hypothesis 1: "dodging disposition with closing-auction pricing" — negative result
 
-用分K檢查 28 個「差一點觸發」的候選（cum6 28-32%、未公告），看是否有人在
-收盤前壓價避開門檻：
+1-minute bars were used to check 28 "near-miss" candidates (cum6 28–32%, not announced) for signs of someone pushing the price down before the close to avoid the threshold:
 
-- **末 30 分鐘成交量佔比：候選組 8.1% vs 對照組 7.9%**，幾乎相同——沒有人為
-  操作最該留下的量能痕跡。
-- 盤中突破門檻的高點**多在早盤**（開盤衝高後整天緩跌），不是尾盤壓回。
+- **Share of volume in the last 30 minutes: 8.1% for candidates vs 7.9% for controls**, almost identical — none of the volume trace that manipulation should leave.
+- Intraday highs above the threshold were **mostly in the morning** (spike at the open, slow drift lower all day), not pushed back near the close.
 
-**沒有找到人為操縱的證據。** 但受限於分K只有 1 分鐘顆粒（看不到收盤集合競價
-內部的委託動態）與樣本小（單年 28 筆），不能完全否證。
+**No evidence of manipulation was found.** But with only 1-minute granularity (the order flow inside the closing auction is invisible) and a small sample (28 in one year), it cannot be fully ruled out.
 
-### 假說二：關鍵價放空——負向（方向做反）
+### Hypothesis 2: shorting at the key price — negative (wrong direction)
 
-在關鍵價放空、隔天收盤回補，2023 年 447 筆：**勝率 26.8%、平均 -8.35%、
-總虧損 3,733 萬**。連續兩天命中第一款篩出的是**強勢動能股**，放空等於逆勢
-接刀——摸到門檻不是要回頭，是還在噴。
+Shorting at the key price and covering at the next day's close, 447 trades in 2023: **win rate 26.8%, mean −8.35%, total loss NT$37.33M**. Two consecutive days of clause 1 select **strong momentum stocks**; shorting them is catching a falling knife in reverse — touching the threshold does not mean turning back, it means the stock is still running.
 
-### 核心發現：同一批候選改做多後成立
+### Core finding: the same candidates work as longs
 
-假說二證實連續兩天命中第一款篩出的是強勢動能股，放空是逆勢接刀。把同一批
-候選反過來測「做多」，才是這條線真正成立的訊號——以下訊號定義、樣本範圍、
-成本模型、逐年績效皆為做多版本的完整驗證結果。
+Hypothesis 2 showed that two consecutive days of clause 1 select strong momentum stocks, so shorting fights the trend. Testing the same candidates as **longs** is where this line of research actually holds — the signal definition, sample scope, cost model and yearly results below are the full validation of the long version.
 
-### 訊號定義
+### Signal definition
 
-連續 2 個營業日被**第 1 款**列注意的股票，第 3 天（day3）盤中股價摸到**重建的
-官方關鍵價**即進場做多，**隔日（day4）收盤出場**。關鍵價依市場分開，用各自
-正確的門檻公式（`base` = day3 往前 6 個交易日收盤價）：
+For a stock put on attention under **clause 1** on 2 consecutive business days, go long when the price touches the **reconstructed official key price** intraday on day 3, and **exit at the close on day 4**. The key price differs by market, using each market's correct threshold formula (`base` = close 6 trading days before day 3):
 
-- **TWSE**：`key = min(base×1.32, max(base×1.25, base+50))`
-- **TPEx**：`key = min(base×1.30, max(base×1.23, base+40))`
+- **TWSE:** `key = min(base×1.32, max(base×1.25, base+50))`
+- **TPEx:** `key = min(base×1.30, max(base×1.23, base+40))`
 
-進場條件為 day3 最高價 `high ≥ key`（盤中摸得到）；報酬 = (day4 收盤 − key) / key。
-無 look-ahead：篩選只用注意股資料與當日之前的價量。
+The entry condition is a day-3 high `high ≥ key` (touchable intraday); return = (day-4 close − key) / key. No look-ahead: screening uses only attention-stock data and prices before that day.
 
-### 樣本範圍：限定 4 碼普通股
+### Sample scope: 4-digit common stocks only
 
-**只保留 4 碼普通股，排除 5–6 碼權證／TDR。** 權證會製造**離群報酬的假象**：
-未過濾時 2024 年 TWSE 的平均報酬被單筆 **+17,324%** 的權證暴衝股撐到 **71.56%**，
-但中位數只有 6.86%。剔除權證後同年平均回落到 **8.58%**（中位數 6.13%），才是
-誠實水準。逐年淨績效因此更平滑，右尾假象消失。
+**Only 4-digit common stocks are kept; 5–6-digit warrants and TDRs are excluded.** Warrants create **an illusion of outlier returns**: without the filter, the 2024 TWSE mean is lifted to **71.56%** by a single warrant spike of **+17,324%**, while the median is only 6.86%. Without warrants, the same year's mean falls back to **8.58%** (median 6.13%), the honest level. Yearly net results become smoother and the right-tail illusion disappears.
 
-### 成本模型
+### Cost model
 
-完全比照 `BASELINE_CONFIG`：手續費 `0.001425 × 0.2 折 = 0.000285`（單邊，進出
-各收一次）、證交稅 `0.003`（僅出場收一次）、滑價 `0.001`（進場價往上、出場價
-往下）。每筆固定拖累約 **0.61pp**（主要是稅 0.3% + 雙邊滑價 0.2%，費用僅 0.057%）。
-扣成本前後：**勝率降約 2pp、中位數降約 0.6pp**——貼近損益兩平的邊際交易翻負，
-但核心 edge 完整存活。
+Identical to `BASELINE_CONFIG`: commission `0.001425 × 20% = 0.000285` (one way, charged on entry and exit), securities transaction tax `0.003` (charged once on exit), slippage `0.001` (entry price up, exit price down). Each trade loses about **0.61 pp** (mainly the 0.3% tax plus 0.2% two-way slippage; fees are only 0.057%). Before vs after costs: **win rate down about 2 pp, median down about 0.6 pp** — marginal trades near break-even turn negative, but the core edge survives.
 
-### 逐年淨績效（已扣成本，4 碼普通股）
+### Yearly net results (after costs, 4-digit common stocks)
 
-**TWSE（1,449 筆）**
+**TWSE (1,449 trades)**
 
-| 年 | 進場 | 勝率% | 平均% | 中位數% | 總pnl_ntd |
+| Year | Entries | Win rate % | Mean % | Median % | Total P&L (NT$) |
 |---|---|---|---|---|---|
 | 2020 | 361 | 72.0 | 11.21 | 9.14 | 40,472,082 |
 | 2021 | 336 | 73.2 | 8.10 | 6.00 | 27,204,394 |
@@ -570,11 +395,11 @@ Welch p=0.103、Mann-Whitney p=0.135，**皆未達顯著**。兩款點估計相�
 | 2023 | 139 | 68.3 | 6.36 | 5.39 | 8,841,720 |
 | 2024 | 292 | 74.0 | 8.58 | 6.13 | 25,040,831 |
 | 2025 | 175 | 68.0 | 6.76 | 4.78 | 11,832,551 |
-| **全部** | 1,449 | 72.0 | 8.59 | **6.21** | 124,431,231 |
+| **All** | 1,449 | 72.0 | 8.59 | **6.21** | 124,431,231 |
 
-**TPEx（2,529 筆）**
+**TPEx (2,529 trades)**
 
-| 年 | 進場 | 勝率% | 平均% | 中位數% | 總pnl_ntd |
+| Year | Entries | Win rate % | Mean % | Median % | Total P&L (NT$) |
 |---|---|---|---|---|---|
 | 2020 | 555 | 72.4 | 10.29 | 6.51 | 57,107,661 |
 | 2021 | 620 | 75.5 | 10.41 | 7.94 | 64,524,784 |
@@ -582,494 +407,312 @@ Welch p=0.103、Mann-Whitney p=0.135，**皆未達顯著**。兩款點估計相�
 | 2023 | 328 | 75.6 | 8.82 | 6.58 | 28,916,872 |
 | 2024 | 462 | 75.1 | 8.74 | 6.35 | 40,359,978 |
 | 2025 | 373 | 71.3 | 6.66 | 5.16 | 24,853,140 |
-| **全部** | 2,529 | 73.9 | 9.10 | **6.40** | 230,160,679 |
+| **All** | 2,529 | 73.9 | 9.10 | **6.40** | 230,160,679 |
 
-勝率兩市場各年穩定在 68–76%（含 2022 空頭年 72–74%），中位數 ~5–8%。TPEx 進場
-數較多，因門檻較低（1.30/1.23+40）、關鍵價較低、盤中較易摸到。
+Win rates are stable at 68–76% each year in both markets (72–74% in the 2022 bear year), with medians of about 5–8%. TPEx has more entries because its threshold is lower (1.30/1.23+40), so the key price is lower and easier to touch intraday.
 
-### 執行風險檢查
+### Execution-risk checks
 
-- **關鍵價貼近漲停 = 0%**（六年皆 0）：關鍵價不會落在漲停（前收+10%）附近，
-  盤中摸得到、不必買在鎖死價。
-- **全日鎖死漲停**（day3 high=low，實際買不到）：TWSE 6.8%、TPEx 6.8%。
-- 排除鎖死後可執行子集（淨）：**TWSE 1,350 筆 勝率 70.4%、中位數 5.23%**；
-  **TPEx 2,356 筆 勝率 72.4%、中位數 5.46%**。
+- **Key price near limit-up = 0%** (0 in all six years): the key price never sits near the limit-up price (previous close +10%), so it can be touched intraday without buying at a locked price.
+- **Locked at limit-up all day** (day-3 high = low, impossible to buy): TWSE 6.8%, TPEx 6.8%.
+- Executable subset after excluding locked days (net): **TWSE 1,350 trades, win rate 70.4%, median 5.23%**; **TPEx 2,356 trades, win rate 72.4%, median 5.46%**.
 
-### 有進處置 vs 沒進處置（可執行子集，淨報酬）
+### Entered disposition vs did not (executable subset, net returns)
 
-「有進處置」= 該股 period_start 落在 day3 前後 [−5, +20] 交易日內。
+"Entered disposition" = the stock's period_start falls within [−5, +20] trading days around day 3.
 
-| 市場 | 組別 | 筆數 | 勝率% | 平均% | 中位數% | 總pnl_ntd |
+| Market | Group | Trades | Win rate % | Mean % | Median % | Total P&L (NT$) |
 |---|---|---|---|---|---|---|
-| TWSE | 有進處置(76%) | 1,031 | 76.4 | 8.10 | 6.63 | 83,481,157 |
-| TWSE | 沒進處置(24%) | 319 | 50.8 | 3.39 | 0.32 | 10,810,155 |
-| TPEx | 有進處置(77%) | 1,809 | 77.2 | 8.39 | 6.65 | 151,724,608 |
-| TPEx | 沒進處置(23%) | 547 | 56.5 | 3.78 | 1.25 | 20,686,866 |
+| TWSE | Entered disposition (76%) | 1,031 | 76.4 | 8.10 | 6.63 | 83,481,157 |
+| TWSE | Did not (24%) | 319 | 50.8 | 3.39 | 0.32 | 10,810,155 |
+| TPEx | Entered disposition (77%) | 1,809 | 77.2 | 8.39 | 6.65 | 151,724,608 |
+| TPEx | Did not (23%) | 547 | 56.5 | 3.78 | 1.25 | 20,686,866 |
 
-### 核心結論
+### Core conclusion
 
-這本質上是**主策略的提早進場版**：不等處置公告，在第 3 天摸到門檻就進——
-**提早約 2–4 天，持有期 1 天 vs 主策略約 9 天**。約 76–77% 的訊號股最終真的
-變成正式處置事件，兩者高度重疊。
+This is essentially **an early-entry version of the main strategy**: enter on day 3 when the threshold is touched, without waiting for the disposition announcement — **about 2–4 days earlier, holding 1 day vs about 9 days for the main strategy**. About 76–77% of signal stocks really do become formal disposition events, so the two overlap heavily.
 
-**edge 集中在「有進處置」那組**（兩市場淨勝率 76–77%、中位數 ~6.6%），是穩健
-核心。**「沒進處置」那組扣成本後幾乎打平**（TWSE 淨中位數僅 0.32%、勝率跌破
-51%），正報酬全靠少數右尾撐；但事前無法分辨一筆會不會進處置，且右尾偶有貢獻，
-因此不建議額外過濾。
+**The edge is concentrated in the "entered disposition" group** (net win rate 76–77% in both markets, median about 6.6%), the robust core. **The "did not" group is roughly break-even after costs** (TWSE net median only 0.32%, win rate below 51%), and its positive return relies on a few right-tail trades; but whether a trade will enter disposition cannot be known in advance, and the right tail sometimes contributes, so an extra filter is not recommended.
 
-**明確標註**：以上純屬探索，**未來若要正式使用需另建可重複執行的程式碼**。
-本節不影響、也未修改 `BASELINE_CONFIG` / `event_backtest.py`。
+**Explicitly noted:** all of the above is exploratory; **formal use would require building reproducible code.**
+This section does not affect or modify `BASELINE_CONFIG` / `event_backtest.py`.
 
-### 後續更正：進場價 bug 與訊號證偽
+### Later correction: entry-price bug and disproof of the signal
 
-> 承上節。上面所有數字**已被推翻**，此節記錄查證過程與正確結論。
-> 比照「其他款號的方向拆分：查證後排除」的處理方式——**不刪除舊內容**，
-> 在後面加上更正。
+> Continuing from the section above. All of its numbers **have been overturned**; this section records the check and the correct conclusion. As with "Direction splits for other clauses: excluded after checking", **the old content is not deleted**; the correction is appended after it.
 
-**觸發點**：檢視「有進處置 vs 沒進處置」那張表時，對「有進處置組淨勝率 76~77%、
-中位數 ~6.6%」這種好到不合理的數字起疑，回頭稽核進場價的計算。
+**Trigger:** while looking at the "entered disposition vs did not" table, the "entered disposition" group's net win rate of 76–77% and median of about 6.6% looked too good to be true, so the entry-price calculation was audited.
 
-**bug 是什麼**：進場條件寫成「第 3 天最高價 ≥ 關鍵價」（`high3 >= key`）就視為
-**以關鍵價成交**，**漏了檢查最低價是否 ≤ 關鍵價**。最高價高於關鍵價，不代表
-關鍵價當天有成交過——若該股當天跳空開高、整日最低價都在關鍵價之上，掛在關鍵價
-的限價買單根本不會成交。正確的可成交條件是 **`low ≤ key ≤ high`**。
+**The bug:** the entry condition was written as "day-3 high ≥ key price" (`high3 >= key`) and treated as **a fill at the key price**, **without checking whether the low was ≤ the key price**. A high above the key price does not mean the key price traded that day — if the stock gapped up and its low stayed above the key price all day, a limit buy at the key price would never fill. The correct fill condition is **`low ≤ key ≤ high`**.
 
-**影響範圍**：全樣本 3,978 筆進場中，**2,671 筆（67.1%）的 `low > key`**，
-亦即三分之二的「進場」用的是當天根本沒有成交過的價格。另有 272 筆（6.8%）
-全日鎖死漲停（`high = low`），本來就買不到。
+**Scope:** of the 3,978 entries in the full sample, **2,671 (67.1%) have `low > key`**, i.e. two thirds of "entries" used a price that never traded that day. Another 272 (6.8%) were locked at limit-up all day (`high = low`) and could not be bought anyway.
 
-**為什麼「有進處置」的 edge 是假象**：bug 的分布與 edge 完全共線。愈是後來真的
-走進處置的股票，動能愈強、第 3 天跳空開高愈兇，關鍵價未成交的比例愈高：
+**Why the "entered disposition" edge is an illusion:** the bug's distribution lines up exactly with the edge. The stronger the momentum of stocks that later enter disposition, the harder they gap up on day 3, and the higher the share of unfilled key prices:
 
-| 市場 | 有進處置組 `low > key` 佔比 | 沒進處置組 `low > key` 佔比 |
+| Market | `low > key` share, entered disposition | `low > key` share, did not |
 |---|---|---|
 | TWSE | **69.5%** | 46.7% |
 | TPEx | **71.6%** | 43.5% |
 
-所謂「edge 集中在有進處置那組」，實際上是「**計價錯誤集中在那組**」。
+The so-called "edge concentrated in the entered-disposition group" is actually "**pricing errors concentrated in that group**".
 
-**修正後結果**（只留 `low ≤ key ≤ high` 且非全日鎖死的乾淨可執行子集）：
+**Corrected results** (only the clean executable subset with `low ≤ key ≤ high`, excluding all-day limit locks):
 
-| 市場 | 筆數 | 勝率% | 平均% | 中位數% | 總 pnl_ntd |
+| Market | Trades | Win rate % | Mean % | Median % | Total P&L (NT$) |
 |---|---|---|---|---|---|
 | TWSE | 484 | **40.9** | **−0.80** | **−0.97** | −3,853,418 |
 | TPEx | 823 | **41.8** | **−1.04** | **−1.33** | −8,533,268 |
 
-拆分後 edge 同樣消失：TWSE 有進處置 314 筆勝率 47.8%／中位數 −0.17%
-（原 6.63%）、沒進處置 170 筆 28.2%／−2.62%（原 0.32%）；TPEx 有進處置
-514 筆 47.3%／−0.44%（原 6.65%）、沒進處置 309 筆 32.7%／−2.56%（原 1.25%）。
+The edge also disappears after the split: TWSE entered-disposition 314 trades, win rate 47.8% / median −0.17% (was 6.63%), did-not 170 trades, 28.2% / −2.62% (was 0.32%); TPEx entered-disposition 514 trades, 47.3% / −0.44% (was 6.65%), did-not 309 trades, 32.7% / −2.56% (was 1.25%).
 
-**寬鬆版修正也救不回來**：改用「以當日最低價成交」（`fill = max(key, low)`，
-等於承認買不到關鍵價、改用當天最好的價格追進去，對策略明顯有利）——
-TWSE 可執行子集 1,350 筆由 70.4%／5.23% 降到 **54.5%／0.85%**，
-TPEx 2,356 筆由 72.4%／5.46% 降到 **57.7%／1.20%**，僅勉強打平。
-況且「當日最低價」是事後才知道的，實盤下不了這種單。
+**A looser correction does not rescue it either:** filling at the day's low instead (`fill = max(key, low)`, i.e. admitting the key price cannot be bought and chasing at the best price of the day, which clearly favors the strategy) — the TWSE executable subset of 1,350 trades drops from 70.4% / 5.23% to **54.5% / 0.85%**, and TPEx 2,356 trades from 72.4% / 5.46% to **57.7% / 1.20%**, barely break-even. Moreover, "the day's low" is only known afterwards; such an order cannot be placed live.
 
-**結論：訊號不成立。** `README_early_entry_signal.md` 已改標題為
-「早期做多訊號探索（已證偽）」並全面改寫；頂層 `README.md` 引用的
-6.21%／6.40% 已移除。**20% 固定停損變體**沿用同一套進場價判定，一併作廢、
-不重算（底層訊號已證偽，重算無意義）；該節僅保留兩個與計價無關的結構性觀察
-（20% 停損在 1 天持有下只觸發 3 筆；「連兩天第一款」跌觸發 0 筆，訊號本質
-只抓強勢突破股）。
+**Conclusion: the signal does not hold.** `README_early_entry_signal.md` has been retitled "Early long signal exploration (disproved)" and fully rewritten; the 6.21% / 6.40% cited in the top-level `README.md` have been removed. The **20% fixed-stop variant** uses the same entry-price logic and is voided too, without recalculation (the underlying signal is disproved, so recalculating is meaningless); that section keeps only two structural observations unrelated to pricing (with a 1-day hold, the 20% stop triggers only 3 times; "two consecutive days of clause 1" has 0 down triggers, so the signal only captures strong breakouts).
 
-**順帶查清的樣本數不一致**：原文件的全樣本 **3,980 vs 3,978**、以及
-「TPEx 漲觸發 2,531 > TPEx 總數 2,529」，差的 **2 筆都是同一檔 6103**
-（`d2` 為 2020-06-12、2020-12-29），這兩天**收盤價在資料中為 0**（資料錯誤）。
-`liansan_long_net.py` 有 `c2 <= 0` 過濾而剔除（3,978），
-`variant_early_stop20.py` 沒有（3,980）。**正確數字為 3,978。**
+**A sample-count mismatch cleared up along the way:** the original document's full-sample **3,980 vs 3,978**, and "TPEx up triggers 2,531 > TPEx total 2,529", differ by **2 trades of the same stock, 6103** (`d2` = 2020-06-12 and 2020-12-29), whose **closing prices are 0 in the data** (a data error). `liansan_long_net.py` filters `c2 <= 0` and drops them (3,978), while `variant_early_stop20.py` does not (3,980). **The correct number is 3,978.**
 
-**主策略不受影響**：`event_backtest.py` 用真實的開盤／收盤價成交，沒有「限價單
-是否成交」的假設問題。本次更正**未動** `BASELINE_CONFIG` 與 `event_backtest.py`。
+**The main strategy is unaffected:** `event_backtest.py` fills at real open/close prices, with no "did the limit order fill" assumption. This correction **did not touch** `BASELINE_CONFIG` or `event_backtest.py`.
 
-**可帶走的教訓**：這是本研究第三次遇到「看似有效的績效來自模型假設漏洞」
-（前兩次為停損出場價的邏輯矛盾、過度樂觀的滑價假設）。共同點是**回測允許了
-現實中不可能發生的成交**。檢查清單：限價單成交必須確認價格落在當日
-`[low, high]` 內，只比對單邊永遠不夠；當某個子群的 edge 特別漂亮時，先檢查
-bug 的分布是否也集中在同一群。
+**Lesson:** this is the third time in this research that "performance that looks valid came from a hole in the model's assumptions" (the first two were the logically impossible stop exit price and the overly optimistic slippage assumption). The common thread is that **the backtest allowed fills that cannot happen in reality**. Checklist: a limit-order fill must be confirmed to lie within the day's `[low, high]`; checking only one side is never enough; and when one subgroup's edge looks especially good, first check whether the bug's distribution is concentrated in the same group.
 
 ---
 
 ## 2026/08/03 – 2026/08/09
 
-> 以下各節（處置分級三組的稽核與修正）為本週新增的研究內容。
+> The sections below (audit and fix of the three disposition groups) are research added this week.
 
-## 處置分級三組的稽核與修正
+## Audit and fix of the three disposition groups
 
-### 稽核背景與範圍
+### Audit background and scope
 
-三組分級（第一次處置／接續升級20分／獨立20分，由 `assign_escalation_groups()`
-產生）已經是多項結論的基礎，接下來還要拿它做進一步拆解（例如**按分組拆解第 6
-款的效果**）。在疊加任何新分析之前，先回頭稽核**分組本身是否乾淨**——因為分組
-若有污染，所有建立在它之上的結論都會一起壞掉。
+The three groups (first disposition / escalated 20-minute / independent 20-minute, produced by `assign_escalation_groups()`) already underpin several conclusions, and they were about to be used for further breakdowns (for example **splitting clause 6's effect by group**). Before stacking any new analysis on top, the grouping itself was audited for cleanliness — if the grouping is contaminated, every conclusion built on it breaks too.
 
-稽核範圍限定三件事，且**純稽核、不做新分析**：
+The audit is limited to three questions and is **audit only, no new analysis**:
 
-1. **互斥性與涵蓋性**——每筆事件是否恰好落入一組，三組加總是否等於總事件數。
-2. **5分／20分判定的準確度**——`disposition_order` 是否可靠。TWSE 靠 `measure`
-   欄位的短碼（`第一次處置`／`第二次處置`），TPEx 靠長文中的撮合分鐘數反推
-   （5 分 = 第一次、20 分 = 第二次以上），這兩條路徑各自有沒有誤判。
-3. **有無 look-ahead bias 殘留**——先前已修正過一次（把「純5分」改成「第一次
-   處置（全部）」），要再次確認現在歸類為「第一次處置」的事件，分組時沒有用到
-   事件公告後才知道的資訊；以及第二／三組的區分是否只需歷史資訊。
+1. **Mutual exclusivity and coverage** — does each event fall into exactly one group, and do the three groups sum to the total number of events?
+2. **Accuracy of the 5-minute / 20-minute classification** — is `disposition_order` reliable? TWSE relies on the short codes in `measure` (`第一次處置` / `第二次處置`, first / second disposition), while TPEx infers the order from the matching minutes in long text (5 minutes = first, 20 minutes = second or later). Does either path misclassify?
+3. **Any remaining look-ahead bias** — it was fixed once before (changing "pure 5-minute" to "first disposition (all)"). Confirm that events now grouped as "first disposition" use no information known only after the announcement, and that the split between groups 2 and 3 needs only historical information.
 
-### 稽核通過的部分
+### Parts that passed
 
-**（1）互斥性與涵蓋性——通過。** 直接 import `assign_escalation_groups()` 跑實際
-資料，修正前的三組為 1,592 ／ 251 ／ 507，**加總 2,350 等於總事件數**，零短少、
-零重複，未落入三組者 0 筆。結構上也不可能重疊——`_grp()` 是 if/else 單一回傳。
-另外驗了 DataFrame index 唯一、`(stock_id, period_start)` 組合**重複 0 筆**，
-所以 `three_group_performance()` 裡以這兩欄做的 merge 不會膨脹樣本。
-`disposition_order` 只有「第一次」1,592 ／「第二次以上」758 兩值，無「未知」殘留。
+**(1) Mutual exclusivity and coverage — passed.** Importing `assign_escalation_groups()` directly and running it on the real data, the three groups before the fix were 1,592 / 251 / 507, **summing to 2,350, the total number of events**, with no gaps, no duplicates and 0 events outside the three groups. Overlap is also structurally impossible — `_grp()` returns a single value via if/else. The DataFrame index is unique and `(stock_id, period_start)` has **0 duplicates**, so the merge on those two columns in `three_group_performance()` cannot inflate the sample. `disposition_order` has only two values, "first" 1,592 / "second or later" 758, with no "unknown" left.
 
-**（2）5分／20分判定——通過，查無誤判。** 分市場交叉比對：
+**(2) 5-minute / 20-minute classification — passed, no misclassification found.** Cross-checked by market:
 
-- **TWSE 883 筆**：`measure` 欄位的**唯一值只有兩種**——`第一次處置` 652 筆、
-  `第二次處置` 231 筆，沒有第三種寫法、沒有空值。短碼對映零歧義。
-- **TPEx 1,467 筆**：撮合分鐘數與判定結果的交叉表**完全對角**——5 分 933 筆全判
-  第一次、20 分 525 筆全判第二次以上，off-diagonal 為 0。
-- **語意反向驗證**：TPEx 20 分的 525 筆，`measure` 原文**全部 525/525** 含
-  「最近30個營業日內曾發布處置」，與「第二次以上」的語意完全一致。
-- **誤判獵捕**：TPEx 5 分中有 **10 筆** `measure` 命中「第二次／曾發布處置／再次」
-  等關鍵字，逐筆讀原文核對後**全部確認為誤命中**——命中的是「國內第二次無擔保
-  轉換公司債（代號：xxxx2）」這類**債券名稱**，不是處置次序（案例：1258 其祥-KY、
-  4979 華星光、4168 醣聯、3680 家登、8027 鈦昇、3691 碩禾、6441 廣錠、1593 祺驊）。
-  判定正確，無需修正。
-- **隨機抽樣 20 筆**（固定亂數種子）逐筆核對 `measure` 原文 ↔ `disposition_order`，
-  **20/20 一致**：TWSE 樣本的 measure 皆為短碼、TPEx 樣本的分鐘數皆與判定相符。
-- 附帶發現（非 bug）：有 **9 筆 `market=tpex` 但 `measure` 是短碼**（皆在 2024-05
-  之後，資料源格式變更）。`parse_measure()` 的邏輯是「短碼優先、其次分鐘數」，
-  這 9 筆走短碼分支正確判定。但這代表「TPEx 一律靠分鐘數」的口徑描述已不完全
-  準確，日後若改動該函式需注意。
+- **TWSE, 883 events:** `measure` has **exactly two unique values** — `第一次處置` (first) 652 and `第二次處置` (second) 231, with no third wording and no blanks. The short-code mapping is unambiguous.
+- **TPEx, 1,467 events:** the cross-tab of matching minutes vs classification is **fully diagonal** — all 933 five-minute events are first, all 525 twenty-minute events are second or later, with 0 off-diagonal.
+- **Reverse semantic check:** all **525/525** TPEx 20-minute events contain "a disposition was announced within the last 30 business days" in their `measure` text, fully consistent with "second or later".
+- **Hunting misclassifications:** among TPEx 5-minute events, **10** match keywords such as "second / disposition previously announced / again"; reading each text confirmed **all were false hits** — they matched **bond names** like "the company's second domestic unsecured convertible bond (code xxxx2)", not the disposition order (cases: 1258 其祥-KY, 4979 華星光, 4168 醣聯, 3680 家登, 8027 鈦昇, 3691 碩禾, 6441 廣錠, 1593 祺驊). The classification is correct; no fix needed.
+- **Random sample of 20** (fixed random seed), checking each `measure` text against `disposition_order`: **20/20 consistent** — the TWSE samples all use short codes and the TPEx samples' minutes all match the classification.
+- Side finding (not a bug): **9 events have `market=tpex` but a short-code `measure`** (all after 2024-05, after a data-source format change). `parse_measure()` checks "short code first, then minutes", so these 9 are classified correctly through the short-code branch. But it means the description "TPEx always relies on minutes" is no longer fully accurate; keep this in mind if the function is changed later.
 
-**（3）第二／三組的區分只用歷史資訊——通過。** 修正前 251 筆「接續升級20分」，
-其判定所依據的前次第一次處置，**公告日全部嚴格早於本次（違反筆數 0）**。
+**(3) The split between groups 2 and 3 uses only historical information — passed.** Before the fix, for all 251 "escalated 20-minute" events, the earlier first disposition on which the classification rests **was announced strictly earlier (0 violations)**.
 
-### 發現的 bug：升級鏈斷鏈
+### Bug found: broken escalation chains
 
-`assign_escalation_groups()` 原本的判定迴圈是 `zip(idx[:-1], idx[1:])`，
-**只比對同檔股票的相鄰兩筆事件**。這導致同一檔股票連續處置 3 次以上時，
-**第 3 段（含以後）的升級鏈斷裂**——第 3 次處置雖然仍落在最初那次第一次處置的
-`[period_start, period_end]` 期間內，卻因為它的前一筆是「第二次以上」而不符合
-「前一筆為第一次」的條件，被誤判成「獨立20分」。
+The classification loop in `assign_escalation_groups()` was `zip(idx[:-1], idx[1:])`, **comparing only adjacent events of the same stock**. So when a stock was disposed three or more times in a row, **the escalation chain broke at the third leg (and later)** — the third disposition still fell within the `[period_start, period_end]` of the original first disposition, but because its immediate predecessor was "second or later" it failed the "previous event is a first disposition" condition and was mislabeled "independent 20-minute".
 
-具體案例（修正前）：
+Concrete cases (before the fix):
 
-| 股票 | 事件序列 | 第 3 段被誤判 |
+| Stock | Event sequence | Mislabeled third leg |
 |---|---|---|
-| 1467 南緯 | 第一次 6/09–6/22 → 6/16 第二次 → **6/19 第二次** | 6/19 明明落在 6/09–6/22 內卻判獨立 |
-| 3661 世芯-KY | 第一次 4/16–4/29 → 4/21 → **4/26** | 同上 |
-| 1325 恆大 | 第一次 4/24–5/08 → 4/30 → **5/06、5/21、5/26** | 一檔就誤判 3 筆 |
+| 1467 南緯 | first 6/09–6/22 → 6/16 second → **6/19 second** | 6/19 lies within 6/09–6/22 but was labeled independent |
+| 3661 世芯-KY | first 4/16–4/29 → 4/21 → **4/26** | same as above |
+| 1325 恆大 | first 4/24–5/08 → 4/30 → **5/06, 5/21, 5/26** | 3 mislabels in one stock |
 
-量化後問題比想像大：修正前 507 筆「獨立20分」中，有 **104 筆（20.5%）** 的
-`period_start` 其實落在同檔股票某個更早處置的期間內（前次處置還沒結束就再度
-處置），其中 **98 筆的「距前次處置結束天數」為負值**。這組的名稱與實際內容不符，
-會讓後續分析誤讀。
+Quantified, the problem was larger than expected: of the 507 "independent 20-minute" events before the fix, **104 (20.5%)** had a `period_start` inside an earlier disposition period of the same stock (disposed again before the previous one ended), and **98 of them had a negative "days since the previous disposition ended"**. The group's name did not match its content, which would mislead later analysis.
 
-### 兩階段修正
+### Two-stage fix
 
-**第一階段（commit `bc25e34`）**：把比對範圍由「相鄰前一筆」改為「往前查**所有**
-更早的第一次處置」，只要有任一筆的處置期間涵蓋本次 `period_start` 即歸為接續升級。
+**Stage 1 (commit `bc25e34`):** the comparison was widened from "the immediately preceding event" to "**all** earlier first dispositions"; if any of their periods covers this event's `period_start`, it is classified as escalated.
 
-- **25 筆**由獨立20分改列接續升級20分。三組變為 1,592 ／ 276 ／ 482，加總仍 2,350。
-- 轉移矩陣乾淨：唯一變動方向是 獨立20分 → 接續升級20分，無其他流動，
-  第一次處置組完全未受影響。
-- **25/25 逐筆核對**確實重疊於更早的第一次處置且該第一次公告日更早。名單：
-  1325 恆大、1467 南緯、1734 杏輝、2230 泰茂、3202 樺晟、3228 金麗科、3294 英濟、
-  3321 同泰、3581 博磊、3661 世芯-KY、3712 永崴投控、4157 太景*-KY、5321 美而快、
-  5386 青雲、6419 京晨科、6449 鈺邦、6535 順藥、6640 均華、6727 亞泰金屬、
-  6861 睿生光電（2 筆）、6874 倍力、8047 星雲、8080 印鉐、8087 華鎂鑫。
+- **25 events** moved from independent 20-minute to escalated 20-minute. The three groups became 1,592 / 276 / 482, still summing to 2,350.
+- The transition matrix is clean: the only movement is independent → escalated, with no other flows, and the first-disposition group is untouched.
+- **25/25 checked individually** really overlap an earlier first disposition announced earlier. List: 1325 恆大, 1467 南緯, 1734 杏輝, 2230 泰茂, 3202 樺晟, 3228 金麗科, 3294 英濟, 3321 同泰, 3581 博磊, 3661 世芯-KY, 3712 永崴投控, 4157 太景*-KY, 5321 美而快, 5386 青雲, 6419 京晨科, 6449 鈺邦, 6535 順藥, 6640 均華, 6727 亞泰金屬, 6861 睿生光電 (2 events), 6874 倍力, 8047 星雲, 8080 印鉐, 8087 華鎂鑫.
 
-但第一階段後**「獨立20分」仍有 79 筆與更早事件重疊**，且這 79 筆的重疊對象
-**全部是前一次的 20 分處置**（20分 → 20分 連續鏈，已不重疊於最初的第一次處置），
-不在第一階段的定義射程內。該組的中位數只由 9 天微幅移到 10 天。
+But after stage 1, **79 "independent 20-minute" events still overlapped earlier events**, and **all 79 overlapped a previous 20-minute disposition** (20-minute → 20-minute chains that no longer overlap the original first disposition), outside stage 1's definition. The group's median moved only slightly, from 9 to 10 days.
 
-**第二階段（commit `8439219`）**：把比對範圍再擴大為「往前查**任何**更早的處置
-事件」（第一次或 20 分皆算），只要重疊即歸為接續升級20分。
+**Stage 2 (commit `8439219`):** the comparison was widened again to "**any** earlier disposition event" (first or 20-minute); any overlap means escalated 20-minute.
 
-- 再 **79 筆**改列。三組變為 **1,592 ／ 355 ／ 403**，**加總仍 2,350**，互斥性維持，
-  未落組 0 筆。
-- **79/79 逐筆核對**確實重疊於更早事件，且**重疊對象全為 20 分處置**（79/79），
-  與第一階段的診斷完全吻合。代表案例：3086 華義（4 筆）、3026 禾伸堂（3 筆）、
-  1781 合世（3 筆）、2492 華新科（2 筆）、3163 波若威（2 筆）、1325 恆大 5/25、
-  1466 聚隆、2489 瑞軒、3081 聯亞、3122 笙泉、3167 大量。
+- Another **79 events** moved. The three groups became **1,592 / 355 / 403**, **still summing to 2,350**, mutually exclusive, with 0 unassigned.
+- **79/79 checked individually** really overlap an earlier event, and **every overlap is with a 20-minute disposition** (79/79), exactly matching the stage-1 diagnosis. Representative cases: 3086 華義 (4), 3026 禾伸堂 (3), 1781 合世 (3), 2492 華新科 (2), 3163 波若威 (2), 1325 恆大 5/25, 1466 聚隆, 2489 瑞軒, 3081 聯亞, 3122 笙泉, 3167 大量.
 
-兩階段合計 **104 筆**由獨立20分改列接續升級20分，與稽核階段量化出的 104 筆
-廣義重疊案例**完全對上**。
+The two stages together moved **104 events** from independent to escalated 20-minute, **exactly matching** the 104 broad-overlap cases quantified in the audit.
 
-判定始終要求前次事件的公告日 `date` 嚴格早於本次，**只用歷史資訊，不引入
-look-ahead**；修正後再次驗證，355 筆接續升級組中找不到「更早且重疊」事件的
-筆數為 0。
+The classification always requires the earlier event's announcement date `date` to be strictly earlier than this one's, **using only historical information and introducing no look-ahead**; re-verified after the fix, 0 of the 355 escalated events lack an "earlier and overlapping" event.
 
-### 驗證效果：兩組值域從重疊變成完全不相交
+### Effect: the two groups' value ranges go from overlapping to fully disjoint
 
-以「距前次處置結束天數」（本次 `period_start` − 同檔前次事件的最晚 `period_end`）
-檢視兩組的分離程度：
+Using "days since the previous disposition ended" (this event's `period_start` − the latest `period_end` of the same stock's earlier events) to measure how well the two groups separate:
 
-| 階段 | 接續升級20分 | 獨立20分 |
+| Stage | Escalated 20-minute | Independent 20-minute |
 |---|---|---|
-| 修正前 | min −17、中位數 −8、max 0 | min **−19**、中位數 9、max 703（**98 筆為負**） |
-| 第一階段後 | min −17、中位數 −8、max 0 | min **−19**、中位數 10、max 703（**73 筆為負**） |
-| 第二階段後 | min −19、中位數 **−8**、max **0** | min **+1**、中位數 **11**、max 703（**0 筆為負**） |
+| Before fix | min −17, median −8, max 0 | min **−19**, median 9, max 703 (**98 negative**) |
+| After stage 1 | min −17, median −8, max 0 | min **−19**, median 10, max 703 (**73 negative**) |
+| After stage 2 | min −19, median **−8**, max **0** | min **+1**, median **11**, max 703 (**0 negative**) |
 
-**關鍵不是中位數（9 → 11，只微幅移動），而是值域已完全不相交**：接續升級組全部
-≤ 0 天（前次處置尚未結束就再度處置），獨立組全部 ≥ 1 天。修正前兩組在
-「距前次處置多遠」上是**連續光譜**，現在是**乾淨的二分**。
+**The key is not the median (9 → 11, a small move) but that the ranges are now fully disjoint:** the escalated group is entirely ≤ 0 days (disposed again before the previous disposition ended), and the independent group is entirely ≥ 1 day. Before the fix the two groups formed a **continuous spectrum** in "distance from the previous disposition"; now they are a **clean split**.
 
-中位數之所以只動 2 天，是因為被移走的 104 筆本來就集中在分布尾端、佔原獨立組
-約 20%，拿掉尾巴對中位數影響有限。分桶分布也印證：`<0` 與 `=0` 兩桶歸零，
-而 `1-7 天` 76 筆、`8-14 天` 196 筆、`15-30 天` 115 筆、`31-90 天` 10 筆、
-`>90 天` 4 筆五個正值桶**完全沒有變動**。
+The median moved only 2 days because the 104 removed events sat at the tail of the distribution, about 20% of the original independent group, so removing the tail has limited effect on the median. The bucket distribution confirms it: the `<0` and `=0` buckets drop to zero, while the five positive buckets — `1-7 days` 76, `8-14 days` 196, `15-30 days` 115, `31-90 days` 10, `>90 days` 4 — **are completely unchanged**.
 
-獨立20分現在才真正做到零重疊：**修正後該組與更早事件的重疊筆數為 0**（逐筆驗證）。
+Only now does independent 20-minute truly have zero overlap: **after the fix the group has 0 overlaps with earlier events** (verified individually).
 
-### 過程中發現並更正的兩個自己的錯誤
+### Two of my own mistakes found and corrected during the process
 
-**（a）誤用第 5 天進場口徑，誤判「14.5% 的第一次處置在進場當下已知會升級」。**
-稽核第一版報告中，我統計了「第一次處置事件之後被重疊的 20 分事件升級」的比例
-為 251／1,592 = **15.8%**（這個數字正確且不變），並進一步宣稱其中 **231 筆
-（14.5%）的升級公告早於進場日**，因此「第一次處置組混了 14.5% 在下單當下已知
-升級的樣本」。
+**(a) Using the day-5 entry convention by mistake, and wrongly concluding that "14.5% of first dispositions were known to escalate at entry".** In the first version of the audit report, I counted the share of first dispositions later escalated by an overlapping 20-minute event as 251 / 1,592 = **15.8%** (this number is correct and unchanged), and went on to claim that **231 of them (14.5%) had escalation announcements before the entry day**, so that "the first-disposition group includes 14.5% of samples known to escalate at order time".
 
-**這個結論是錯的。** 當時的進場日是依 README 文字寫的「baseline 第 5 天進場」
-推算，但 `BASELINE_CONFIG["entry_day_index"]` 實際是 **2**（而且我用的
-`cal[p+5]` 其實對應第 6 個交易日，口徑又多錯一格）。以真實的第 2 天進場重算：
-**251 筆升級中，升級公告早於進場日的是 0 筆**——第一次處置組在下單當下
-**沒有任何一筆**已知會升級，分組**完全無 look-ahead 殘留**。
-（對照：若進場日為第 5 天則是 225 筆、第 6 天 231 筆。15.8% 的事後升級率本身不變。）
+**That conclusion was wrong.** The entry day was derived from the README text "baseline enters on day 5", but `BASELINE_CONFIG["entry_day_index"]` is actually **2** (and the `cal[p+5]` I used actually corresponds to the 6th trading day, one more off-by-one). Recalculated with the real day-2 entry: **0 of the 251 escalations were announced before the entry day** — **not a single** first-disposition trade is known to escalate at order time, and the grouping has **no remaining look-ahead at all**. (For comparison: 225 with a day-5 entry, 231 with day 6. The 15.8% after-the-fact escalation rate itself is unchanged.)
 
-**（b）README 原本的三組績效表本身就是過期的。** 修正過程中重跑
-`three_group_performance()` 時發現，README 表上的舊數字（第一次處置
-1,583／58.7％／3.25％／2.29%）對應的是**第 5 天進場**——第一次處置組在第 5 天的
-n=1,583、mean=3.25% 完全吻合——而 `BASELINE_CONFIG` 早已改為第 2 天。
-**這不是本次修正造成的**，是進場日由 5 改 2 時 README 未同步更新。已一併修正為
-現行第 2 天的正確口徑。
+**(b) The README's original three-group table was itself outdated.** While re-running `three_group_performance()` during the fix, the old README numbers (first disposition 1,583 / 58.7% / 3.25% / 2.29%) turned out to correspond to **day-5 entry** — the first-disposition group's n=1,583 and mean=3.25% at day 5 match exactly — while `BASELINE_CONFIG` had long since changed to day 2. **This was not caused by this fix**; the README was not updated when the entry day changed from 5 to 2. It has now been corrected to the current day-2 convention.
 
-記錄這兩點是為了讓後續讀者知道：**表上的數字變化混了兩個來源**——進場日
-5 → 2 的過期修正（影響最大，且只影響 README 呈現）、以及本次分組修正（影響
-第二／三組）。下一節的前後對照表**兩側都在第 2 天口徑下**，只反映分組修正的效果。
+These two points are recorded so later readers know that **the changes in the table mix two sources** — the outdated day 5 → 2 correction (the largest effect, affecting only the README presentation) and this grouping fix (affecting groups 2 and 3). The before/after table in the next section is **on the day-2 convention on both sides** and reflects only the grouping fix.
 
-### 績效變化前後對照（第 2 天進場、開盤價、無停損）
+### Performance before vs after (day-2 entry, open price, no stop)
 
-| 組別 | 樣本數 | 勝率% | 平均% | 中位數% |
+| Group | Trades | Win rate % | Mean % | Median % |
 |---|---|---|---|---|
-| 第一次處置（修正前） | 1,585 | 55.7 | 3.50 | 1.78 |
-| 第一次處置（第一階段） | 1,585 | 55.7 | 3.50 | 1.78 |
-| 第一次處置（第二階段） | 1,585 | 55.7 | 3.50 | 1.78 |
-| 接續升級20分（修正前） | 250 | 62.4 | 5.43 | 4.91 |
-| 接續升級20分（第一階段） | 275 | 61.8 | 5.26 | 4.60 |
-| **接續升級20分（第二階段）** | **354** | **61.0** | **5.19** | **4.15** |
-| 獨立20分（修正前） | 505 | 63.8 | 4.87 | 4.35 |
-| 獨立20分（第一階段） | 480 | 64.2 | 4.94 | 4.55 |
-| **獨立20分（第二階段）** | **401** | **65.3** | **4.94** | **4.92** |
+| First disposition (before fix) | 1,585 | 55.7 | 3.50 | 1.78 |
+| First disposition (stage 1) | 1,585 | 55.7 | 3.50 | 1.78 |
+| First disposition (stage 2) | 1,585 | 55.7 | 3.50 | 1.78 |
+| Escalated 20-minute (before fix) | 250 | 62.4 | 5.43 | 4.91 |
+| Escalated 20-minute (stage 1) | 275 | 61.8 | 5.26 | 4.60 |
+| **Escalated 20-minute (stage 2)** | **354** | **61.0** | **5.19** | **4.15** |
+| Independent 20-minute (before fix) | 505 | 63.8 | 4.87 | 4.35 |
+| Independent 20-minute (stage 1) | 480 | 64.2 | 4.94 | 4.55 |
+| **Independent 20-minute (stage 2)** | **401** | **65.3** | **4.94** | **4.92** |
 
-（樣本數略少於分組計數 1,592／355／403，是因為部分事件的進場日停牌或無日K
-而被回測略過。第一次處置組三個階段完全相同，因為修正只在第二、三組之間搬動。）
+(The trade counts are slightly below the group counts 1,592 / 355 / 403 because some events were suspended or had no daily bar on the entry day and were skipped by the backtest. The first-disposition group is identical in all three stages because the fix only moves events between groups 2 and 3.)
 
-**變化很小，且都在雜訊範圍內。** 移入的 104 筆表現略低於接續升級組原本水準，
-把該組平均由 5.43% 稀釋到 5.19%、中位數由 4.91% 降到 4.15%；同時把獨立20分組
-裡表現較差的一批移走，使該組勝率由 63.8% 升到 65.3%、中位數由 4.35% 升到 4.92%
-（平均維持 4.94%）。
+**The changes are small and within noise.** The 104 moved events performed slightly below the escalated group's original level, diluting its mean from 5.43% to 5.19% and its median from 4.91% to 4.15%; at the same time, removing a weaker batch from the independent group raised its win rate from 63.8% to 65.3% and its median from 4.35% to 4.92% (mean unchanged at 4.94%).
 
-**兩組平均的差距（5.19% vs 4.94%，0.25pp）遠在標準誤範圍內**——接續升級組
-se ≈ 1.08、獨立組 se ≈ 0.80。**核心結論完全不變**：接續升級20分與獨立20分
-**都明顯優於第一次處置**（3.50%），而**兩者彼此接近、無法區分**。這仍然支持
-原本的解讀——「是否走到第二次以上處置」本身才是關鍵訊號，至於它是接續前次
-升級而來、還是隔一段時間獨立發生，並不構成可辨識的差異。
+**The gap between the two groups' means (5.19% vs 4.94%, 0.25 pp) is well within the standard errors** — se ≈ 1.08 for the escalated group and ≈ 0.80 for the independent group. **The core conclusion is unchanged:** escalated 20-minute and independent 20-minute are **both clearly better than first disposition** (3.50%), and **close to each other and indistinguishable**. This still supports the original reading — "whether the stock reaches a second-or-later disposition" is the key signal; whether it escalates from the previous one or happens independently later makes no identifiable difference.
 
-各組最佳進場日（掃描 1~11 天、no-stop、開盤進場）：第一次處置第 2 天（3.50%，
-第 2~4 天近乎持平）、接續升級20分第 2 天（5.19%）、獨立20分第 3 天（5.19%）。
-已重跑並更新 `charts/entry_return_by_day_esc20.png` 與
-`charts/entry_return_by_day_indep20.png`（`entry_return_by_day_first.png` 未變動，
-因為第一次處置組樣本沒動），README 的三組績效表與圖說一併同步。
+Best entry day per group (scanning days 1–11, no stop, open entry): first disposition day 2 (3.50%, days 2–4 nearly flat), escalated 20-minute day 2 (5.19%), independent 20-minute day 3 (5.19%). `charts/entry_return_by_day_esc20.png` and `charts/entry_return_by_day_indep20.png` were re-run and updated (`entry_return_by_day_first.png` did not change because the first-disposition sample did not move), and the README's three-group table and captions were synced.
 
-### 明確標註：修改範圍
+### Explicitly noted: scope of changes
 
-**本次只修正 `assign_escalation_groups()` 這一個分類函式**（以及它的 docstring
-與兩個組別常數的註解）。`BASELINE_CONFIG` 的每一項參數（進場日、進場價格模式、
-停損設定、滑價與成本）、`event_backtest.py` 的回測核心邏輯
-（`simulate_trade()`／`build_trade_level()`／`run_baseline()`）**完全未動**。
-績效數字的變化，純粹來自事件被分到哪一組的改變，不是回測行為本身的改變。
+**This change fixes only the classification function `assign_escalation_groups()`** (plus its docstring and the comments on the two group constants). Every parameter in `BASELINE_CONFIG` (entry day, entry-price mode, stop settings, slippage and costs) and the core backtest logic in `event_backtest.py` (`simulate_trade()` / `build_trade_level()` / `run_baseline()`) **were not touched at all**. The change in results comes purely from which group events are assigned to, not from any change in backtest behavior.
 
 ---
 
-## 已知限制
+## Known limitations
 
-以下限制**尚未解決**，會影響結論的可信度：
+The limitations below are **not yet resolved** and affect how far the conclusions can be trusted:
 
-- **滑價與圈存全額預收等交易摩擦只用簡化假設模擬**，不是實際市場微結構的
-  精確估計。處置期間是 5 或 20 分鐘一次的批次集合競價，委託與整個時段的單子
-  集中撮合，成交價與下單時看到的價格可能差距很大。**這是整份研究最脆弱的假設。**
+- **Trading frictions such as slippage and full prepayment are modeled with simplified assumptions**, not precise estimates of market microstructure. During disposition, trading happens in batch auctions every 5 or 20 minutes, where orders from the whole interval are matched together, so the fill price can be far from the price seen when the order is placed. **This is the weakest assumption in the whole study.**
 
-- **圈存制度未建模。** 處置期間券商全額預收價金，不能融資、資金效率 1:1。
-  不影響單筆報酬率，但會嚴重限制組合層級可同時持有的檔數，也使 `總pnl_ntd`
-  （各筆獨立投入 100 萬的加總）無法直接視為可實現的總報酬。
+- **Full prepayment is not modeled.** During disposition, brokers collect the full purchase amount in advance; margin is not allowed and capital efficiency is 1:1. It does not affect per-trade returns, but it severely limits how many positions can be held at once at the portfolio level, so `total P&L` (the sum of NT$1M invested independently per trade) cannot be read directly as an achievable total return.
 
-- **TWSE 約 1,120 筆事件無法確認是否為標準交易方法。** 這些列的 `measure`
-  欄位只有 `第一次處置`／`第二次處置` 兩種值，不含任何規格資訊。以關鍵字
-  掃過（`變更交易方法`／`分盤`／`集合競價`）全部 0 命中——但那是因為欄位裡
-  根本沒有資訊可查。因此最終資料集的 TWSE 部分**可能仍混有非標準交易方法的
-  股票**，範圍與 TPEx 那側並未真正一致。要補齊需另抓變更交易方法資料集。
+- **About 1,120 TWSE events cannot be confirmed as using the standard trading method.** Their `measure` field has only two values, `第一次處置` / `第二次處置` (first / second disposition), with no specification information. A keyword scan (`變更交易方法` changed trading method / `分盤` split session / `集合競價` call auction) finds 0 hits — but only because the field holds no information to search. The TWSE part of the final dataset **may therefore still include stocks with non-standard trading methods**, so its scope is not really consistent with the TPEx side. Fixing this requires a separate changed-trading-method dataset.
 
-- **興櫃轉上市／上櫃的最多 75 筆事件目前仍被誤排。** L1 用 `TaiwanStockInfo`
-  的單一列判斷市場別，但有 156 檔股票的 `type` 會隨時間改變
-  （80 檔 emerging→tpex、66 檔 emerging→twse），轉板後才發生的處置事件會被
-  當成興櫃濾掉。此問題已定位但未修正：`TaiwanStockInfo` 的 `date` 是建檔日
-  而非生效日，直接做 as-of join 會誤刪 94% 的資料，需另尋歷史市場別來源。
+- **Up to 75 events of stocks that moved from the emerging board to TWSE/TPEx are still wrongly excluded.** L1 uses a single row of `TaiwanStockInfo` to determine the market, but 156 stocks change `type` over time (80 emerging→tpex, 66 emerging→twse), so dispositions that happened after the move are filtered out as emerging-board stocks. The problem has been located but not fixed: the `date` in `TaiwanStockInfo` is the record-creation date rather than an effective date, so a direct as-of join would wrongly delete 94% of the data; a separate source of historical market type is needed.
 
 ---
 
-## 結論與後續建議
+## Conclusions and next steps
 
-**目前的回測結果不足以支持實盤。** 策略在樂觀假設下有優勢，但在合理保守的
-滑價假設下優勢消失。研究過程中兩次發現「看似有效」的績效其實來自模型假設的
-漏洞——第一次是停損出場價的邏輯矛盾（虛增 1.92pp），第二次是滑價假設過於
-樂觀——這提醒我們**在確認假設成立之前，任何參數優化都是在雜訊上做文章**。
+**The current backtest results do not support live trading.** The strategy has an edge under optimistic assumptions, but under reasonably conservative slippage assumptions the edge disappears. Twice during the research, "seemingly valid" performance turned out to come from holes in the model's assumptions — first the logically impossible stop exit price (inflating returns by 1.92 pp), second an overly optimistic slippage assumption — a reminder that **until the assumptions are confirmed, any parameter optimization is fitting noise**.
 
-**下一步應該是實際估算處置股批次撮合的真實滑價**，而不是繼續調整進出場參數。
-可行方向：用 FinMind 的分價量表或逐筆成交資料，估算處置期間 5/20 分鐘批次
-撮合的實際價差與衝擊成本。在那之前，上面每一張表的每一列都只是假設的函數。
+**The next step should be estimating the real slippage of disposition-stock batch matching**, not further tuning of entry and exit parameters. A feasible approach: use FinMind's price-volume distribution or tick data to estimate the actual spread and impact cost of 5/20-minute batch matching during disposition. Until then, every row of every table above is only a function of the assumptions.
 
-其餘待辦，按優先順序：
+Other to-dos, in priority order:
 
-1. 補齊變更交易方法資料集，解決 TWSE 1,120 筆規格無法驗證的缺口
-2. 尋找歷史市場別資料來源，修正興櫃轉板最多 75 筆的誤排
-3. 建模圈存全額預收對組合層級資金效率的限制
-4. 建立完整每日權益曲線，計算可信的 Sharpe Ratio 與最大回撤
-5. 檢視漲停鎖死標的的可成交性（進場日漲停鎖死者僅佔 1.1%，實測對績效影響
-   僅 0.04pp，但實盤上這些正是最難買到的標的）
+1. Add the changed-trading-method dataset to close the gap of 1,120 TWSE events whose specification cannot be verified
+2. Find a historical market-type source to fix the up to 75 wrongly excluded board-transfer events
+3. Model the effect of full prepayment on portfolio-level capital efficiency
+4. Build a full daily equity curve to compute a credible Sharpe ratio and maximum drawdown
+5. Check fill feasibility for stocks locked at limit-up (only 1.1% of entry days are locked at limit-up, with a measured effect of only 0.04 pp on results, but in live trading these are exactly the hardest stocks to buy)
 
 ---
 
-## 專案結案
+## Project closure
 
-本專案自此**結案，不再基於舊制繼續開發**。
+This project is now **closed and will not be developed further under the old rules**.
 
-### 結案原因：處置制度新制於 8/10 上路
+### Reason for closure: the new disposition rules took effect on 8/10
 
-本研究的整個基礎——證交所／櫃買中心的「公布或通知注意交易資訊暨處置作業
-要點」——**已於 8 月 10 日實施新制**。以下三項已知變動，直接打掉了本研究的
-核心前提：
+The whole basis of this research — the TWSE / TPEx rules on announcing or notifying attention-stock trading information and disposition — **changed with the new rules effective August 10**. The three known changes below remove the core premises of this research:
 
-**（1）處置天數縮短：10／12 個交易日 → 統一 5 個交易日**
+**(1) Shorter disposition period: 10/12 trading days → 5 trading days for all**
 
-不論第一次處置或第二次以上處置，處置期間一律縮短為 **5 個交易日**；舊制中
-「第二次以上且當沖情形嚴重者延長為 12 個交易日」的規則也一併調整。
+Whether first or second-or-later, the disposition period is cut to **5 trading days**; the old rule "extended to 12 trading days for second-or-later dispositions with heavy day trading" is adjusted too.
 
-本研究的整個回測框架建立在**10／12 個交易日的處置期間**上——`clean` 資料集
-的 `STANDARD_TRADING_DAYS = (10, 12)` 過濾條件、進場日 1~11 的掃描區間、
-「第 2 天開盤進場、抱到 `period_end` 收盤約 9 天」的 baseline 設定，全部
-綁定舊的期間長度。新制只有 5 天，持有期腰斬，**進場日掃描的結論無法平移**。
+The whole backtest framework is built on **10/12-trading-day disposition periods** — the `STANDARD_TRADING_DAYS = (10, 12)` filter of the `clean` dataset, the entry-day scan over days 1–11, and the baseline "enter at the day-2 open, hold to the `period_end` close for about 9 days" are all tied to the old period length. With only 5 days under the new rules, the holding period is halved, and **the entry-day scan results cannot be carried over**.
 
-**（2）撮合頻率統一：5 分／20 分 → 統一約 2 分鐘**
+**(2) Unified matching frequency: 5/20 minutes → about 2 minutes for all**
 
-舊制「第一次處置約每 5 分鐘撮合一次、第二次以上約每 20 分鐘撮合一次」的
-區分**取消**，新制統一為**約每 2 分鐘撮合一次**。
+The old distinction "first dispositions match about every 5 minutes, second-or-later about every 20 minutes" is **abolished**; the new rules match **about every 2 minutes** for all.
 
-這一項的殺傷力最大：**本研究核心的「處置分級三組」分析自此失去適用基礎**。
-第一次處置／接續升級20分／獨立20分這套分級，本質上就是「5 分 vs 20 分撮合
-頻率」的代理變數——`disposition_order` 的判定在 TPEx 正是靠 `measure` 文字
-裡的撮合分鐘數反推（5 → 第一次、20 → 第二次以上）。新制下不再有 5 分／20 分
-的差異，**這個分級在新制中根本不存在**，本文件中所有依此分組的績效比較、
-第 6 款拆解、升級鏈分析都失去對象。
+This change does the most damage: **the core "three disposition groups" analysis loses its basis**. The grouping first disposition / escalated 20-minute / independent 20-minute is essentially a proxy for "5-minute vs 20-minute matching frequency" — on TPEx, `disposition_order` is inferred precisely from the matching minutes in the `measure` text (5 → first, 20 → second or later). With no 5/20-minute difference under the new rules, **this grouping simply does not exist**, and every group-based performance comparison, clause-6 breakdown and escalation-chain analysis in this document loses its subject.
 
-順帶一提，新制的 2 分鐘撮合比舊制的 5／20 分鐘**頻繁得多**，流動性與批次
-撮合的價格衝擊結構都會改變——本研究「最脆弱的假設」（0.1% 滑價）在新制下
-需要完全重新估計，不能沿用。
+Incidentally, 2-minute matching is **much more frequent** than the old 5/20 minutes, so liquidity and the price-impact structure of batch matching will change — this research's "weakest assumption" (0.1% slippage) would have to be fully re-estimated under the new rules, not reused.
 
-**（3）高價股價差門檻調整（第 11 款相關）**
+**(3) Adjusted price-difference thresholds for high-priced stocks (related to clause 11)**
 
-收盤價超過 **1,000 元**者，6 個營業日的價差門檻改為 **300 元以上**；
-超過 **2,000 元**者，每增加 1,000 元、門檻再加 **150 元**。
+For closes above **NT$1,000**, the 6-business-day price-difference threshold becomes **NT$300 or more**; above **NT$2,000**, the threshold rises by another **NT$150** for each additional NT$1,000.
 
-本研究重建的第 1 款關鍵價公式含有絕對價差項（TWSE `base+50`、TPEx
-`base+40`），而高價股的價差門檻既已調整，**關鍵價的重建公式對高價股不再
-準確**。早期做多訊號探索整條線都建立在這個重建公式上（該訊號另因進場價
-bug 已獨立證偽）。
+The reconstructed clause-1 key-price formula contains an absolute price-difference term (TWSE `base+50`, TPEx `base+40`), and since the thresholds for high-priced stocks have changed, **the reconstructed key-price formula is no longer accurate for high-priced stocks**. The whole early long signal exploration rests on this reconstructed formula (that signal was also disproved separately because of the entry-price bug).
 
-> **本節只記錄上述三項已確認的變動。** 新制是否也調整了其他款的門檻數字
-> 尚未查證，故不列出 14 款的新舊門檻對照，也不臆測。
+> **This section records only the three confirmed changes above.** Whether the new rules also changed thresholds for other clauses has not been verified, so no old-vs-new comparison of the 14 clauses is given, and none is guessed.
 
-### 因此失效的研究內容
+### Research content invalidated as a result
 
-以下內容**不再適用於實際交易判斷**，僅作為歷史紀錄保留：
+The content below **no longer applies to live trading decisions** and is kept only as a historical record:
 
-- **所有綁定 10／12 個交易日處置期間的分析**：baseline 設定與績效、進場日
-  1~11 掃描、停損變體、滑價敏感度、持有天數相關的全部數字。
-- **所有依 5 分／20 分撮合分級的分析**：處置分級三組（第一次處置／接續升級
-  20分／獨立20分）的分組結果與績效、三組各自的進場日曲線、按分組拆解的
-  第 6 款效果、升級鏈與重疊判定的全部結論。**新制下這個分級不存在。**
-- **門檻公式與關鍵價公式**：第 1 款關鍵價（`min(base×1.32, max(base×1.25,
-  base+50))` 等，且 TWSE／TPEx 各自不同）、高價股價差門檻，以及所有以此
-  重建的訊號。
-- **款號相關的具體統計**：款號組合分析、單一款號邊際表現、第 6 款
-  「含 vs 不含」檢定、第 1~8 款 × 三組的分布統計。
-- **早期做多訊號探索的全部統計**（該訊號另因進場價 bug 已證偽）。
+- **All analysis tied to 10/12-trading-day disposition periods:** the baseline settings and results, the day 1–11 entry scan, stop variants, slippage sensitivity, and all holding-period numbers.
+- **All analysis based on 5/20-minute matching groups:** the three-group results (first disposition / escalated 20-minute / independent 20-minute) and their performance, each group's entry-day curve, the clause-6 effect by group, and all escalation-chain and overlap conclusions. **This grouping does not exist under the new rules.**
+- **Threshold and key-price formulas:** the clause-1 key price (`min(base×1.32, max(base×1.25, base+50))` etc., different for TWSE and TPEx), the high-priced-stock price-difference threshold, and every signal reconstructed from them.
+- **Specific clause statistics:** clause combinations, single-clause marginal results, the clause-6 "with vs without" tests, and the clause 1–8 × three-group distribution statistics.
+- **All statistics of the early long signal exploration** (that signal was also disproved separately because of the entry-price bug).
 
-任何想沿用本文件結論去下單的行為都是錯的——不是因為方法有問題，而是因為
-它們描述的是一個**已經不存在的制度環境**。本文件自此轉為歷史研究紀錄。
+Using the conclusions of this document to place orders would be wrong — not because the methods are flawed, but because they describe **a regulatory environment that no longer exists**. This document is now a historical research record.
 
-### 保留下來的東西：方法論
+### What is kept: the methodology
 
-具體數字失效，但**研究過程與方法論本身仍有參考價值**，故完整保留不刪。
-未來若要依新制重新研究，可以直接沿用同一套架構：
+The specific numbers are invalid, but **the research process and methodology still have reference value**, so they are kept in full. A future study under the new rules can reuse the same framework directly:
 
-**資料層**
-- 逐層過濾的資料清理 pipeline（L0~L6）與「funnel 逐層記錄筆數」的習慣
-- 交易日曆的幽靈交易日處理、負索引 look-ahead 陷阱
-- `TaiwanStockInfo` 市場別隨時間改變所導致的 as-of join 問題（已定位未解）
-- 注意股歷史資料的抓取管線（TWSE／TPEx 官網帶日期端點、多款號 multi-hot
-  編碼、限流退避重試）
+**Data layer**
+- The layer-by-layer cleaning pipeline (L0–L6) and the habit of recording counts at each funnel step
+- Handling of phantom trading days in the calendar, and the negative-index look-ahead trap
+- The as-of join problem caused by market type in `TaiwanStockInfo` changing over time (located, not solved)
+- The attention-stock history download pipeline (dated endpoints on the TWSE/TPEx websites, multi-hot clause encoding, rate-limit back-off and retry)
 
-**回測層**
-- 事件型回測框架的設計：事件 × 進場日的二維展開、處置期間內的逐日模擬、
-  停損觸發與成交價的分離處理
-- 成本模型的一致化（手續費／稅／滑價比照同一組參數）
-- 「無 look-ahead」的判定紀律：任何分組或標記都必須只用事件當下已知的資訊
+**Backtest layer**
+- The event-backtest design: expanding events × entry days in two dimensions, day-by-day simulation within the disposition period, and separate handling of stop triggers and fill prices
+- A consistent cost model (commission / tax / slippage from one set of parameters)
+- The "no look-ahead" discipline: any grouping or label must use only information known at the time of the event
 
-**統計層**
-- 雙樣本檢定（Welch t-test + Mann-Whitney U 並列）與標準誤的呈現
-- 分組後再檢定以排除組成效應（Simpson's paradox）的習慣——第 6 款那次
-  正是靠這個發現「顯著性其實來自分組組成」
-- 對小樣本明確標註不可解讀，而不是照樣下結論
+**Statistics layer**
+- Two-sample tests (Welch t-test and Mann-Whitney U side by side) with standard errors shown
+- The habit of re-testing within groups to rule out composition effects (Simpson's paradox) — this is how the clause-6 work found that "the significance actually came from group composition"
+- Explicitly marking small samples as uninterpretable instead of drawing conclusions anyway
 
-**分析手法**（款號本身的門檻會變，但這些切法可以直接套到新制的款號上）
-- **款號的方向拆分**：把同一款拆成「漲觸發 vs 跌觸發」再比績效——第 1 款
-  的方向拆分是本研究最強的發現之一，而第 2、11 款經查證後因方向不可辨識
-  或樣本過偏而排除。這套「先確認方向可辨識、再拆、拆完檢查兩側樣本量」的
-  流程與新制無關。
-- **單一款號 vs 款號組合**：分辨「搭配型增強因子」與「單獨有效訊號」——
-  第 6 款單獨出現（3.37%）明顯弱於與其他款同時出現的組合，這個切法在新制
-  下同樣適用。
-- **以注意股觸發紀錄為母體、對照處置期間**的分析方式：驗證「某款是否會在
-  受限交易期間被觸發」時，用全量注意觸發當母體並先算基準線（本研究為
-  11.11%），再看各款相對基準線的倍數，而不是拿絕對比例對 0 比。
-- **回溯窗口內反推款號**的標記方式（無 look-ahead），以及對「機械性標記」
-  造成分布假象的警覺（舊制中「連續三日」直接標第 1 款即為一例）。
+**Analysis techniques** (clause thresholds will change, but these cuts apply directly to the new clauses)
+- **Direction splits of a clause:** splitting one clause into "up trigger vs down trigger" and comparing results — the clause-1 direction split is one of the strongest findings of this research, while clauses 2 and 11 were excluded after checking because the direction could not be identified or the samples were too lopsided. The procedure "first confirm the direction is identifiable, then split, then check both sides' sample sizes" does not depend on the rules.
+- **Single clause vs combinations:** distinguishing "companion enhancers" from "signals that work alone" — clause 6 on its own (3.37%) is clearly weaker than in combinations with other clauses; this cut applies equally under the new rules.
+- **Using attention-stock trigger records as the population and comparing against disposition periods:** when checking "whether a clause is triggered during the restricted trading period", use all attention triggers as the population and compute a baseline first (11.11% in this study), then look at each clause's multiple of the baseline, instead of comparing an absolute share against 0.
+- **Reconstructing clauses within a look-back window** (no look-ahead), and alertness to distribution artifacts caused by "mechanical labels" (under the old rules, "three consecutive days" mapping directly to clause 1 is one example).
 
-**查證紀律（最有價值的部分）**
+**Verification discipline (the most valuable part)**
 
-本研究先後四次發現「看似有效的績效其實來自模型假設或程式邏輯的漏洞」：
+Four times during this research, "seemingly valid" performance turned out to come from holes in the model's assumptions or the program logic:
 
-1. **停損出場價的邏輯矛盾**——虛增 1.92pp
-2. **滑價假設過於樂觀**——保守假設下優勢消失
-3. **早期進場訊號的進場價 bug**——只檢查 `high ≥ key`、漏檢查 `low ≤ key`，
-   67% 的成交在現實中不可能發生；修正後由「勝率 72~74%」翻轉為負報酬，
-   該訊號證偽
-4. **處置分級的升級鏈斷鏈 bug**——相鄰比對導致 104 筆事件分組錯誤
+1. **The logically impossible stop exit price** — inflated returns by 1.92 pp
+2. **An overly optimistic slippage assumption** — the edge disappears under conservative assumptions
+3. **The entry-price bug in the early entry signal** — checking only `high ≥ key` and not `low ≤ key` meant 67% of fills could not happen in reality; after the fix, the "72–74% win rate" flipped to negative returns and the signal was disproved
+4. **The broken escalation chain in the disposition grouping** — adjacent-only comparison misgrouped 104 events
 
-可帶走的檢查清單：
+Checklist to take away:
 
-- **績效好得不合理時，先懷疑自己的程式碼，而不是先寫進結論。**
-- 限價單成交必須確認價格落在當日 `[low, high]` 區間內，只比對單邊永遠不夠。
-- 某個子群的 edge 特別漂亮時，**先檢查 bug 的分布是不是也集中在同一群**。
-- 分組或標記的定義要先稽核互斥性與涵蓋性，再拿去做下游分析。
-- 機械性標記（如「連續三日」直接標第 1 款）會製造分布假象，解讀前要先排除。
-- **誠實記錄自己的錯誤**，包括用錯口徑、引用過期數字這類小失誤——本文件中
-  多處「後續更正」「查證後排除」的段落即為此目的而存在。
+- **When results look unreasonably good, suspect your own code before writing them into the conclusions.**
+- A limit-order fill must be confirmed to lie within the day's `[low, high]`; checking only one side is never enough.
+- When one subgroup's edge looks especially good, **first check whether the bug's distribution is concentrated in the same group**.
+- Audit a grouping or label definition for mutual exclusivity and coverage before using it downstream.
+- Mechanical labels (such as "three consecutive days" mapping directly to clause 1) create distribution artifacts; rule them out before interpreting.
+- **Record your own mistakes honestly**, including small ones such as using the wrong convention or citing outdated numbers — the many "later correction" and "excluded after checking" sections in this document exist for this purpose.
 
-### 最終狀態
+### Final state
 
-- `BASELINE_CONFIG` 與 `event_backtest.py` 的核心回測邏輯維持結案時的狀態，
-  未因結案而改動。
-- 所有已知限制（見「已知限制」一節）維持原狀、未解決，一併作為紀錄保留。
-- 「結論與後續建議」一節列出的待辦事項**不再執行**——那些是舊制下的待辦。
+- `BASELINE_CONFIG` and the core backtest logic in `event_backtest.py` remain as they were at closure and were not changed because of it.
+- All known limitations (see "Known limitations") remain as they are, unresolved, and are kept as a record.
+- The to-dos listed in "Conclusions and next steps" **will not be carried out** — they were to-dos under the old rules.

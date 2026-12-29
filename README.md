@@ -19,8 +19,8 @@ Research that uses TWSE / TPEx **attention-stock and disposition-stock** announc
 ## Documents
 
 - **[README_main_strategy.md](README_main_strategy.md)** — main strategy: settings, results, three disposition groups, 20% stop variant, how to run, file layout.
-- **[README_early_entry_signal.md](README_early_entry_signal.md)** — early long signal **(disproved)**: what the bug was, why the "entered disposition" edge was an artifact, the corrected negative returns, and the withdrawn original numbers (in Chinese).
-- **[RESEARCH.md](RESEARCH.md)** — full research process (weekly timeline), data-cleaning pipeline, how the backtest methodology evolved, clause combinations and first-clause direction split, the early-signal exploration and its disproof, and all known limitations (in Chinese).
+- **[README_early_entry_signal.md](README_early_entry_signal.md)** — early long signal **(disproved)**: what the bug was, why the "entered disposition" edge was an artifact, the corrected negative returns, and the withdrawn original numbers.
+- **[RESEARCH.md](RESEARCH.md)** — full research process (weekly timeline), data-cleaning pipeline, how the backtest methodology evolved, clause combinations and first-clause direction split, the early-signal exploration and its disproof, and all known limitations.
 
 ---
 

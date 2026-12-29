@@ -2,7 +2,7 @@
 
 A long strategy that uses the official **disposition-stock list** published by TWSE / TPEx as its entry signal: enter during the disposition period and exit at release (`period_end`).
 
-**The weekly research timeline is in [RESEARCH.md](RESEARCH.md) (in Chinese). The early entry signal (two consecutive days of the first clause) is a separate strategy, see [README_early_entry_signal.md](README_early_entry_signal.md).**
+**The weekly research timeline is in [RESEARCH.md](RESEARCH.md). The early entry signal (two consecutive days of the first clause) is a separate strategy, see [README_early_entry_signal.md](README_early_entry_signal.md).**
 
 > **Regime:** all results below are for the disposition rules in force before 2026-08-10 (10/12-trading-day disposition periods, batch auctions every 5 or 20 minutes). They do not carry over directly to the new rules.
 
@@ -118,7 +118,7 @@ Each group was scanned over entry days 1–11 (no stop, open entry); the best en
 
 ## Full research process
 
-The data-cleaning pipeline (L0–L6), data findings during cleaning, how the backtest methodology evolved (close vs open entry, where the 9% trailing stop came from and why it was removed), the entry-day decision, and all **known limitations** are in **[RESEARCH.md](RESEARCH.md)** (in Chinese).
+The data-cleaning pipeline (L0–L6), data findings during cleaning, how the backtest methodology evolved (close vs open entry, where the 9% trailing stop came from and why it was removed), the entry-day decision, and all **known limitations** are in **[RESEARCH.md](RESEARCH.md)**.
 
 ---
 

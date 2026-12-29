@@ -1,177 +1,134 @@
-# 早期做多訊號探索（已證偽）
+# Early long signal exploration (disproved)
 
-> # ⚠️ 結論：此訊號不成立，不是可用策略
+> # ⚠️ Conclusion: this signal does not hold and is not a usable strategy
 >
-> 以**注意股「連續兩天觸發第 1 款」**為訊號、於第 3 天摸到關鍵價進場做多的
-> 構想，**經查證後發現進場價格假設有誤**：原分析只檢查「第 3 天最高價 ≥ 關鍵價」
-> 就認定以關鍵價成交，**漏了檢查最低價 ≤ 關鍵價**。實際上有 **67.1%** 的進場
-> 案例，關鍵價當天**根本沒有成交過**（整日最低價都高於關鍵價），限價單不可能
-> 在那個價位成交——這些單子用的是當天不存在的價格。
+> The idea of using **two consecutive days of attention-stock clause 1** as the signal and going long when the key price is touched on day 3 **turned out, after checking, to rest on a wrong entry-price assumption**: the original analysis only checked "day-3 high ≥ key price" and treated that as a fill at the key price, **without checking that the low ≤ key price**. In fact, in **67.1%** of entries the key price **never traded that day** (the low stayed above the key price all day), so a limit order could not have filled at that price — those trades used a price that did not exist that day.
 >
-> 修正為真實可成交價格後，**乾淨可執行子集的報酬為負**：
-> **TWSE 勝率 40.9%、中位數 −0.97%；TPEx 勝率 41.8%、中位數 −1.33%**。
-> 原本看到的「勝率 72~74%、中位數 6.2~6.4%」是這個 bug 製造的假象。
+> After correcting to prices that could really fill, **the clean executable subset has negative returns**: **TWSE win rate 40.9%, median −0.97%; TPEx win rate 41.8%, median −1.33%**. The "72–74% win rate, 6.2–6.4% median" seen before was an artifact of this bug.
 >
-> 本文件保留原始分析與除錯過程**作為研究記錄**，不再作為策略文件。
-> 主策略（[處置股做多](README_main_strategy.md)）**不受影響**——它用真實的
-> 開盤／收盤價成交，沒有限價單成交假設的問題。
+> This document keeps the original analysis and the debugging process **as a research record**; it is no longer a strategy document. The main strategy ([long disposition stocks](README_main_strategy.md)) **is not affected** — it fills at real open/close prices and has no limit-order fill assumption.
 
 ---
 
-## 訊號原始構想（僅供理解下文，非可用策略）
+## Original idea of the signal (for understanding what follows; not a usable strategy)
 
-以注意股「連續 2 個營業日觸發第 1 款」為訊號，於第 3 天盤中股價摸到重建的官方
-關鍵價即進場做多、隔日（第 4 天）收盤出場。不等處置公告，在升級途中就進場。
+Use "attention-stock clause 1 triggered on 2 consecutive business days" as the signal, go long when the price touches the reconstructed official key price intraday on day 3, and exit at the close of the next day (day 4). Entry happens during the escalation, without waiting for the disposition announcement.
 
-| 參數 | 值 |
+| Parameter | Value |
 |---|---|
-| 訊號 | 連續 2 個營業日觸發第 1 款 |
-| 進場 | 第 3 天盤中摸到關鍵價 → **原判定 `high ≥ key`（這就是 bug）** |
-| 出場 | 第 4 天收盤價（持有 1 天） |
-| 關鍵價（TWSE） | `min(base×1.32, max(base×1.25, base+50))`，`base` = 第 3 天往前 6 交易日收盤 |
-| 關鍵價（TPEx） | `min(base×1.30, max(base×1.23, base+40))` |
-| 樣本 | 僅 4 碼普通股（排除 5–6 碼權證／TDR） |
-| 手續費／稅／滑價 | 0.001425×0.2 折／0.003／0.1%（比照 `BASELINE_CONFIG`） |
-| 本金 | 1,000,000 元／筆 |
+| Signal | Clause 1 triggered on 2 consecutive business days |
+| Entry | Key price touched intraday on day 3 → **original rule `high ≥ key` (this is the bug)** |
+| Exit | Day-4 close (1-day hold) |
+| Key price (TWSE) | `min(base×1.32, max(base×1.25, base+50))`, `base` = close 6 trading days before day 3 |
+| Key price (TPEx) | `min(base×1.30, max(base×1.23, base+40))` |
+| Sample | 4-digit common stocks only (5–6-digit warrants / TDRs excluded) |
+| Commission / tax / slippage | 0.001425×20% / 0.003 / 0.1% (same as `BASELINE_CONFIG`) |
+| Capital | NT$1,000,000 per trade |
 
-> 分析程式碼都在 job tmp（`liansan_long.py` / `liansan_long_net.py` /
-> `variant_early_stop20.py` / `audit.py`）、**未進 repo**，也**未動**
-> `BASELINE_CONFIG` / `event_backtest.py`。關鍵價為每日收盤重建之近似值。
+> The analysis code lives in job tmp (`liansan_long.py` / `liansan_long_net.py` / `variant_early_stop20.py` / `audit.py`), **not in the repository**, and **does not touch** `BASELINE_CONFIG` / `event_backtest.py`. The key price is an approximation reconstructed from daily closes.
 
 ---
 
-## 證偽過程
+## How it was disproved
 
-### bug 是什麼
+### What the bug was
 
-進場條件寫成「第 3 天最高價 ≥ 關鍵價」就視為以**關鍵價**成交。但一檔股票的最高價
-高於關鍵價，**不代表關鍵價當天有成交過**——如果它當天跳空開高、整日最低價都在
-關鍵價之上，掛在關鍵價的限價買單**根本不會成交**。正確的可成交條件是
-**`low ≤ key ≤ high`**（關鍵價落在當日價格區間內）。
+The entry condition treated "day-3 high ≥ key price" as a fill at the **key price**. But a high above the key price **does not mean the key price traded that day** — if the stock gapped up and its low stayed above the key price all day, a limit buy at the key price **would never fill**. The correct fill condition is **`low ≤ key ≤ high`** (the key price lies within the day's price range).
 
-漏檢查 `low ≤ key` 的後果，在這個訊號上特別嚴重——因為訊號本身篩的就是
-**連續兩天觸發第 1 款的強勢突破股**，這類股票第 3 天大幅跳空開高是常態：
+Missing the `low ≤ key` check is especially damaging for this signal, because the signal itself selects **strong breakout stocks that triggered clause 1 two days in a row**, and large gap-ups on day 3 are normal for them:
 
-| | 筆數 | 佔比 |
+| | Trades | Share |
 |---|---|---|
-| 全樣本進場（4 碼普通股） | 3,978 | 100% |
-| 其中 **`low > key`（關鍵價整日未成交）** | **2,671** | **67.1%** |
-| 其中全日鎖死漲停（`high = low`，本就買不到） | 272 | 6.8% |
+| All entries (4-digit common stocks) | 3,978 | 100% |
+| Of which **`low > key` (key price never traded)** | **2,671** | **67.1%** |
+| Of which locked at limit-up all day (`high = low`, impossible to buy anyway) | 272 | 6.8% |
 
-**三分之二的「進場」是不可能發生的成交。**
+**Two thirds of the "entries" are fills that could not have happened.**
 
-### 為什麼「有進處置」的 edge 是假象
+### Why the "entered disposition" edge is an artifact
 
-原分析最強的賣點是「edge 集中在有進處置那組」（淨勝率 76~77%、中位數 ~6.6%）。
-但 bug 的分布**正好集中在同一群**——愈是後來真的走進處置的股票，動能愈強、
-第 3 天跳空開高愈兇，關鍵價沒成交的比例愈高：
+The original analysis's strongest selling point was "the edge is concentrated in the group that entered disposition" (net win rate 76–77%, median about 6.6%). But the bug's distribution **is concentrated in exactly the same group** — the stronger the momentum of stocks that later really entered disposition, the harder they gapped up on day 3, and the higher the share of unfilled key prices:
 
-| 市場 | 有進處置組的 `low > key` 佔比 | 沒進處置組的 `low > key` 佔比 |
+| Market | `low > key` share, entered disposition | `low > key` share, did not |
 |---|---|---|
 | TWSE | **69.5%** | 46.7% |
 | TPEx | **71.6%** | 43.5% |
 
-換句話說，「有進處置」那組的漂亮報酬，**正是因為它們那天漲得太兇、關鍵價買不到**，
-而 bug 卻讓回測用那個買不到的低價成交。edge 與 bug 完全共線——這不是一個被
-雜訊干擾的訊號，而是**由計價錯誤直接製造出來的數字**。
+In other words, the "entered disposition" group's attractive returns exist **precisely because those stocks rose so hard that day that the key price could not be bought**, while the bug let the backtest fill at that unavailable lower price. The edge and the bug line up completely — this is not a signal disturbed by noise but **a number produced directly by a pricing error**.
 
-### 修正後的結果
+### Corrected results
 
-只保留**關鍵價確實落在當日價格區間內**（`low ≤ key ≤ high`、且非全日鎖死）的
-乾淨可執行子集：
+Keeping only the clean executable subset where **the key price really lies within the day's range** (`low ≤ key ≤ high`, and not locked all day):
 
-| 市場 | 筆數 | 勝率% | 平均% | 中位數% | 總 pnl_ntd |
+| Market | Trades | Win rate % | Mean % | Median % | Total P&L (NT$) |
 |---|---|---|---|---|---|
 | TWSE | 484 | **40.9** | **−0.80** | **−0.97** | −3,853,418 |
 | TPEx | 823 | **41.8** | **−1.04** | **−1.33** | −8,533,268 |
 
-**勝率跌破 50%、中位數為負、總 pnl 為負。訊號不成立。**
+**Win rate below 50%, negative median, negative total P&L. The signal does not hold.**
 
-「有進處置 vs 沒進處置」的拆分在修正後也一併瓦解：
+The "entered disposition vs did not" split also collapses after the correction:
 
-| 市場 | 組別 | 筆數 | 勝率% | 平均% | 中位數% | 原版中位數% |
+| Market | Group | Trades | Win rate % | Mean % | Median % | Original median % |
 |---|---|---|---|---|---|---|
-| TWSE | 有進處置 | 314 | 47.8 | 0.10 | −0.17 | ~~6.63~~ |
-| TWSE | 沒進處置 | 170 | 28.2 | −2.45 | −2.62 | ~~0.32~~ |
-| TPEx | 有進處置 | 514 | 47.3 | −0.22 | −0.44 | ~~6.65~~ |
-| TPEx | 沒進處置 | 309 | 32.7 | −2.40 | −2.56 | ~~1.25~~ |
+| TWSE | Entered disposition | 314 | 47.8 | 0.10 | −0.17 | ~~6.63~~ |
+| TWSE | Did not | 170 | 28.2 | −2.45 | −2.62 | ~~0.32~~ |
+| TPEx | Entered disposition | 514 | 47.3 | −0.22 | −0.44 | ~~6.65~~ |
+| TPEx | Did not | 309 | 32.7 | −2.40 | −2.56 | ~~1.25~~ |
 
-原本被當作「穩健核心」的「有進處置」組，修正後中位數是 −0.17% / −0.44%，
-勝率不到 48%——**edge 完全消失**。
+The "entered disposition" group, once treated as the "robust core", has a corrected median of −0.17% / −0.44% and a win rate below 48% — **the edge disappears entirely**.
 
-### 連寬鬆版修正也救不回來
+### Even a loose correction cannot rescue it
 
-若不剔除跳空案例，改用「以當日最低價成交」（`fill = max(key, low)`）這個
-**對策略明顯有利**的假設——等於承認買不到關鍵價、改用當天最好的價格追進去——
-結果也只是勉強打平：
+Instead of dropping gap-up cases, assume a fill at the day's low (`fill = max(key, low)`), an assumption **clearly favorable to the strategy** — it admits the key price cannot be bought and chases at the best price of the day. Even then the result is barely break-even:
 
-| 市場 | 可執行子集 n | 原版勝率/中位數 | 寬鬆修正後勝率/中位數 |
+| Market | Executable subset n | Original win rate / median | After loose correction |
 |---|---|---|---|
 | TWSE | 1,350 | 70.4% / 5.23% | **54.5% / 0.85%** |
 | TPEx | 2,356 | 72.4% / 5.46% | **57.7% / 1.20%** |
 
-而且這個假設本身也不可執行——「當日最低價」是事後才知道的，實盤下不了這種單。
-真實可執行的版本就是上一節的乾淨子集，那是負的。
+And this assumption is not executable either — "the day's low" is only known afterwards, so such an order cannot be placed live. The truly executable version is the clean subset in the previous section, which is negative.
 
-### 順帶查清的樣本數不一致
+### A sample-count mismatch cleared up along the way
 
-原文件中有兩處樣本數對不上：全樣本 **3,980 vs 3,978**、以及
-「TPEx 漲觸發 2,531」大於「TPEx 總數 2,529」。
+The original document had two counts that did not match: the full sample **3,980 vs 3,978**, and "TPEx up triggers 2,531" larger than "TPEx total 2,529".
 
-原因已查明：差的 **2 筆都是同一檔 6103**（`d2` 分別為 2020-06-12、2020-12-29），
-這兩天的**收盤價在資料中為 0**（資料錯誤）。`liansan_long_net.py` 有
-`c2 <= 0` 的過濾、把它們剔除（得 3,978），`variant_early_stop20.py` 沒有這道
-過濾（得 3,980）。**正確數字是 3,978**，帶過濾的版本才對。
+The cause: the **2 extra trades are both the same stock, 6103** (`d2` = 2020-06-12 and 2020-12-29), whose **closing prices are 0 in the data** (a data error). `liansan_long_net.py` filters `c2 <= 0` and drops them (3,978); `variant_early_stop20.py` has no such filter (3,980). **The correct number is 3,978**; the filtered version is right.
 
 ---
 
-## 補充變體：20% 固定停損 —— 一併作廢
+## Additional variant: 20% fixed stop — voided as well
 
-> **同樣建立在上述 bug 之上，結論無效。** 該變體的進場價沿用同一套
-> `high ≥ key` 判定，因此它的所有績效數字（TWSE 漲觸發 72.1% / 6.48%、
-> TPEx 漲觸發 73.9% / 6.40% 等）與正式版有相同的計價錯誤，不予採信、
-> 也不重算——因為底層訊號本身已證偽，重算沒有意義。
+> **It rests on the same bug, so its conclusions are invalid.** The variant uses the same `high ≥ key` entry rule, so all its results (TWSE up triggers 72.1% / 6.48%, TPEx up triggers 73.9% / 6.40%, etc.) carry the same pricing error as the main version. They are not accepted and not recalculated — the underlying signal is disproved, so recalculating is pointless.
 
-該節唯一仍然成立的是兩個與計價無關的**結構性觀察**，保留備查：
+The only things in that section that still hold are two **structural observations** unrelated to pricing, kept for reference:
 
-- **20% 固定停損在 1 天持有的策略上幾乎不作用**：3,978 筆中只觸發 3 筆。
-  第 4 天盤中單日暴跌 20% 極罕見。
-- **「連續 2 天第 1 款」抓不到跌觸發**：漲觸發 3,802 筆、**跌觸發 0 筆**、
-  方向不明 178 筆。這不是資料缺漏，而是訊號本質——它篩的是強勢動能突破股，
-  母體中第 1 款跌觸發雖然存在（全庫 2,958 筆、1,036 檔），但極少累積成連續
-  兩天。與主策略「跌觸發做多買反彈」的路線結構上不同。
+- **A 20% fixed stop barely does anything on a 1-day hold:** it triggered only 3 times out of 3,978 trades. A 20% intraday drop on day 4 is very rare.
+- **"Two consecutive days of clause 1" catches no down triggers:** 3,802 up triggers, **0 down triggers**, 178 with unclear direction. This is not missing data but the nature of the signal — it selects strong momentum breakouts. Clause-1 down triggers do exist in the population (2,958 records, 1,036 stocks in the full database), but they rarely build up to two consecutive days. Structurally this differs from the main strategy's "buy the rebound on down triggers" route.
 
 ---
 
-## 已作廢的原始績效數字（僅存查，請勿引用）
+## Voided original numbers (for reference only; do not cite)
 
-以下為修正前的數字，**全部建立在錯誤的成交價假設上**，列此僅為對照 bug 的影響
-幅度：
+The numbers below are from before the correction and **all rest on the wrong fill assumption**; they are listed only to show how large the bug's effect was:
 
-| 市場 | 進場 | 勝率% | 平均% | 中位數% | 總 pnl_ntd |
+| Market | Entries | Win rate % | Mean % | Median % | Total P&L (NT$) |
 |---|---|---|---|---|---|
 | ~~TWSE~~ | ~~1,449~~ | ~~72.0~~ | ~~8.59~~ | ~~6.21~~ | ~~124,431,231~~ |
 | ~~TPEx~~ | ~~2,529~~ | ~~73.9~~ | ~~9.10~~ | ~~6.40~~ | ~~230,160,679~~ |
 
-對照修正後的乾淨子集：TWSE 40.9% / −0.97%、TPEx 41.8% / −1.33%。
-**中位數的差距約 7pp，全部來自計價錯誤。**
+Compare the corrected clean subset: TWSE 40.9% / −0.97%, TPEx 41.8% / −1.33%. **The difference in median, about 7 pp, comes entirely from the pricing error.**
 
 ---
 
-## 教訓
+## Lessons
 
-這是本研究第三次遇到「看似有效的績效其實來自模型假設漏洞」——前兩次是停損
-出場價的邏輯矛盾（虛增 1.92pp）與過度樂觀的滑價假設。這次的共同點是：
-**回測允許了一個現實中不可能發生的成交**。
+This is the third time in this research that "performance that looks valid actually came from a hole in the model's assumptions" — the first two were the logically impossible stop exit price (inflating returns by 1.92 pp) and the overly optimistic slippage assumption. The common thread this time: **the backtest allowed a fill that cannot happen in reality**.
 
-可帶走的檢查清單：
+Checklist to take away:
 
-- **限價單成交必須檢查價格是否落在當日 `[low, high]` 區間內**，只比對單邊
-  （`high ≥ key` 或 `low ≤ key`）永遠不夠。
-- **當某個子群的 edge 特別漂亮時，先檢查 bug 的分布是不是也集中在同一群**——
-  本例中「有進處置」組的 edge 與跳空比例完全共線，那是警訊不是驚喜。
-- 訊號愈是篩「強勢突破」，跳空愈是常態，**假設成交的代價愈大**。
+- **A limit-order fill must be checked to lie within the day's `[low, high]`**; checking only one side (`high ≥ key` or `low ≤ key`) is never enough.
+- **When one subgroup's edge looks especially good, first check whether the bug's distribution is concentrated in the same group** — here the "entered disposition" group's edge lined up exactly with its gap-up share; that was a warning sign, not a pleasant surprise.
+- The more a signal selects "strong breakouts", the more normal gaps become, and **the more costly the fill assumption**.
 
-完整研究脈絡（第一款門檻重建、「尾盤做價躲處置」假說、關鍵價放空假說）見
-**[RESEARCH.md](RESEARCH.md)**「早期做多訊號探索：連兩天第一款」與其後的
-「後續更正」一節。
+The full research context (reconstructing the clause-1 threshold, the "dodging disposition with closing-auction pricing" hypothesis, the key-price short hypothesis) is in **[RESEARCH.md](RESEARCH.md)**, section "Early long signal exploration: two consecutive days of clause 1" and the "Later correction" that follows it.

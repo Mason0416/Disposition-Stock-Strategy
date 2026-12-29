@@ -36,6 +36,11 @@ from event_backtest import (  # noqa: E402
 
 CHART_DIR = "charts"
 
+# English display names for the disposition groups (data values stay unchanged)
+GROUP_EN = {GROUP_FIRST: "First disposition",
+            GROUP_ESCALATED: "Escalated 20-minute",
+            GROUP_INDEPENDENT: "Independent 20-minute"}
+
 # 調色盤（validated 參考調色盤；light surface）
 SURFACE = "#fcfcfb"
 TEXT_PRIMARY = "#0b0b0b"
@@ -50,7 +55,7 @@ GRID = "#e3e2dd"
 BEST_BAND = (2, 6)
 
 plt.rcParams.update({
-    "font.family": "PingFang HK",
+    "font.family": "DejaVu Sans",
     "axes.unicode_minus": False,
     "figure.facecolor": SURFACE,
     "axes.facecolor": SURFACE,
@@ -100,12 +105,12 @@ def chart_entry_return_by_day(trades: pd.DataFrame) -> None:
         ax.text(day, y, f"{value:.2f}", ha="center", va=va,
                 fontsize=9, color=TEXT_SECONDARY)
 
-    ax.set_xlabel("進場日（處置期間第幾個交易日）")
-    ax.set_ylabel("平均報酬率 %")
-    ax.set_title("進場時機對平均報酬率的影響", fontsize=14, pad=30,
+    ax.set_xlabel("Entry day (trading day within the disposition period)")
+    ax.set_ylabel("Mean return (%)")
+    ax.set_title("Mean return by entry day", fontsize=14, pad=30,
                  color=TEXT_PRIMARY, loc="left")
     ax.text(0, 1.02,
-            f"誤差線為 95% 信賴區間｜藍色為第 {lo}~{hi} 天（彼此無顯著差異）",
+            f"Error bars: 95% confidence intervals | blue: days {lo}–{hi} (no significant difference between them)",
             transform=ax.transAxes, fontsize=9.5, color=TEXT_SECONDARY)
     ax.set_xticks(list(stats.index))
     _style(ax)
@@ -152,20 +157,20 @@ def chart_entry_return_by_day_open(trades: pd.DataFrame) -> None:
     # baseline 進場日標註
     base_mean = mean.loc[baseline_day]
     base_err = ci95.loc[baseline_day]
-    ax.annotate("baseline（第 5 天）",
+    ax.annotate("baseline (day 5)",
                 (baseline_day, base_mean + base_err),
                 xytext=(0, 34), textcoords="offset points", ha="center",
                 fontsize=10, color=SERIES_2, fontweight="bold",
                 arrowprops={"arrowstyle": "->", "color": SERIES_2,
                             "linewidth": 1.4})
 
-    ax.set_xlabel("進場日（處置期間第幾個交易日）")
-    ax.set_ylabel("平均報酬率 %")
-    ax.set_title("進場時機對平均報酬率的影響（開盤價進場）", fontsize=14,
+    ax.set_xlabel("Entry day (trading day within the disposition period)")
+    ax.set_ylabel("Mean return (%)")
+    ax.set_title("Mean return by entry day (open-price entry)", fontsize=14,
                  pad=30, color=TEXT_PRIMARY, loc="left")
     ax.text(0, 1.02,
-            "開盤價進場、進場當日即檢查停損｜誤差線為 95% 信賴區間"
-            "｜綠色為 baseline 選定的第 5 天",
+            "Open-price entry, stop checked from the entry day | error bars: 95% confidence intervals"
+            " | green: baseline day 5",
             transform=ax.transAxes, fontsize=9.5, color=TEXT_SECONDARY)
     ax.set_xticks(list(stats.index))
     _style(ax)
@@ -212,20 +217,23 @@ def _draw_group_by_day(tbl: pd.DataFrame, group: str, color: str,
         ax.text(d, ax.get_ylim()[0], label, ha="center", va="top",
                 fontsize=7.5, color=TEXT_SECONDARY)
 
-    ax.annotate(f"最佳：第 {best_day} 天 {best_mean:.2f}%",
-                (best_day, best_mean + ci[days.index(best_day)]),
-                xytext=(0, 30), textcoords="offset points", ha="center",
-                fontsize=10.5, color=color, fontweight="bold",
-                arrowprops={"arrowstyle": "->", "color": color,
-                            "linewidth": 1.4})
+    # Layout only: headroom above the bars, and the "Best" label placed inside the axes
+    tops = [m + e for m, e in zip(mean, ci)
+            if m is not None and e is not None and m == m and e == e]
+    if tops:
+        y_lo, _ = ax.get_ylim()
+        ax.set_ylim(top=max(tops) + (max(tops) - y_lo) * 0.22)
+    ax.text(0.01, 0.97, f"Best: day {best_day}, {best_mean:.2f}%",
+            transform=ax.transAxes, ha="left", va="top",
+            fontsize=10.5, color=color, fontweight="bold")
 
     ax.set_xticks(days)
-    ax.set_xlabel("進場日（處置期間第幾個交易日）")
-    ax.set_ylabel("平均報酬率 %")
-    ax.set_title(f"{group}：進場時機對報酬的影響（無停損、開盤進場）",
+    ax.set_xlabel("Entry day (trading day within the disposition period)")
+    ax.set_ylabel("Mean return (%)")
+    ax.set_title(f"{GROUP_EN.get(group, group)}: mean return by entry day (no stop, open entry)",
                  fontsize=14, pad=30, color=TEXT_PRIMARY, loc="left")
     ax.text(0, 1.02,
-            "誤差線為 95% 信賴區間｜柱下為樣本數（括號 = <20，不可靠）",
+            "Error bars: 95% confidence intervals | trade counts below bars (in parentheses: < 20, unreliable)",
             transform=ax.transAxes, fontsize=9.5, color=TEXT_SECONDARY)
     y0 = ax.get_ylim()[0]
     ax.set_ylim(bottom=y0 - (ax.get_ylim()[1] - y0) * 0.08)
@@ -311,25 +319,25 @@ def chart_entry_winrate_stoprate(trades: pd.DataFrame) -> None:
 
     fig, ax = plt.subplots(figsize=(9, 5))
     ax.plot(win.index, win, color=SERIES_1, linewidth=2, marker="o",
-            markersize=6, label="勝率 %")
+            markersize=6, label="Win rate (%)")
     ax.plot(stop.index, stop, color=SERIES_2, linewidth=2, marker="s",
-            markersize=6, label="停損觸發率 %")
+            markersize=6, label="Stop-loss hit rate (%)")
 
-    ax.annotate("勝率", (win.index[-1], win.iloc[-1]), xytext=(8, 0),
+    ax.annotate("Win rate", (win.index[-1], win.iloc[-1]), xytext=(8, 0),
                 textcoords="offset points", color=SERIES_1, fontsize=10,
                 va="center")
-    ax.annotate("停損觸發率", (stop.index[-1], stop.iloc[-1]), xytext=(8, 0),
+    ax.annotate("Stop hit rate", (stop.index[-1], stop.iloc[-1]), xytext=(8, 0),
                 textcoords="offset points", color=SERIES_2, fontsize=10,
                 va="center")
 
     ax.set_ylim(0, 100)
     ax.set_xlim(0.5, 12.6)
     ax.set_xticks(list(win.index))
-    ax.set_xlabel("進場日（處置期間第幾個交易日）")
-    ax.set_ylabel("百分比 %")
-    ax.set_title("勝率與停損觸發率隨進場日的變化", fontsize=14, pad=30,
+    ax.set_xlabel("Entry day (trading day within the disposition period)")
+    ax.set_ylabel("Percent (%)")
+    ax.set_title("Win rate and stop-loss hit rate by entry day", fontsize=14, pad=30,
                  color=TEXT_PRIMARY, loc="left")
-    ax.text(0, 1.02, "越晚進場曝險天數越少，被停損掃出的機會越低",
+    ax.text(0, 1.02, "Later entry means fewer days of exposure and fewer stop-outs",
             transform=ax.transAxes, fontsize=9.5, color=TEXT_SECONDARY)
     ax.legend(frameon=False, loc="upper left", fontsize=10)
     _style(ax)
@@ -342,7 +350,7 @@ def chart_entry_winrate_stoprate(trades: pd.DataFrame) -> None:
 
 def chart_slippage_sensitivity(matrix: pd.DataFrame) -> None:
     """折線圖：整體平均報酬率對滑價假設的敏感度，標示損益兩平線。"""
-    labels = {"stop_line": "停損線成交", "gap_adjusted": "跳空調整成交"}
+    labels = {"stop_line": "Stop filled at stop price", "gap_adjusted": "Stop filled at gap-adjusted price"}
     colors = {"stop_line": SERIES_1, "gap_adjusted": SERIES_2}
     markers = {"stop_line": "o", "gap_adjusted": "s"}
 
@@ -359,17 +367,17 @@ def chart_slippage_sensitivity(matrix: pd.DataFrame) -> None:
                         fontsize=9, color=colors[mode])
 
     ax.axhline(0, color=TEXT_SECONDARY, linewidth=1.4, linestyle="--")
-    ax.annotate("損益兩平", (x[0], 0), xytext=(2, -14),
+    ax.annotate("Break-even", (x[0], 0), xytext=(2, -14),
                 textcoords="offset points", fontsize=9.5,
                 color=TEXT_SECONDARY)
 
     ax.set_xticks(x)
     ax.set_xticklabels([f"{v:.1f}%" for v in x])
-    ax.set_xlabel("滑價假設")
-    ax.set_ylabel("整體平均報酬率 %")
-    ax.set_title("滑價假設決定策略生死", fontsize=14, pad=30,
+    ax.set_xlabel("Slippage assumption")
+    ax.set_ylabel("Mean return, all trades (%)")
+    ax.set_title("Results depend on the slippage assumption", fontsize=14, pad=30,
                  color=TEXT_PRIMARY, loc="left")
-    ax.text(0, 1.02, "1% 滑價下平均報酬貼著損益兩平線，跳空調整後轉負",
+    ax.text(0, 1.02, "At 1% slippage the mean return is near break-even, and negative with gap-adjusted stops",
             transform=ax.transAxes, fontsize=9.5, color=TEXT_SECONDARY)
     ax.legend(frameon=False, fontsize=10)
     _style(ax)
@@ -402,12 +410,12 @@ def chart_return_distribution(trades: pd.DataFrame) -> None:
     ax.axvline(median, color=TEXT_PRIMARY, linewidth=2, ymax=0.72)
     ax.axvline(mean, color="#eb6834", linewidth=2, linestyle="--", ymax=0.72)
 
-    ax.annotate(f"中位數 {median:.2f}%", (median, top * 0.60),
+    ax.annotate(f"Median {median:.2f}%", (median, top * 0.60),
                 xytext=(-104, 0), textcoords="offset points",
                 fontsize=10, color=TEXT_PRIMARY,
                 arrowprops={"arrowstyle": "-", "color": TEXT_PRIMARY,
                             "linewidth": 1})
-    ax.annotate(f"平均 {mean:.2f}%", (mean, top * 0.45),
+    ax.annotate(f"Mean {mean:.2f}%", (mean, top * 0.45),
                 xytext=(52, 0), textcoords="offset points",
                 fontsize=10, color="#eb6834",
                 arrowprops={"arrowstyle": "-", "color": "#eb6834",
@@ -416,7 +424,7 @@ def chart_return_distribution(trades: pd.DataFrame) -> None:
     # 進場隔日即觸發停損者，出場價恰為 entry x 0.91，故在此群聚成尖峰
     stop_peak = clipped[(clipped > -10.5) & (clipped < -8.5)]
     if not stop_peak.empty:
-        ax.annotate("停損出場群聚（隔日即觸發，固定約 -9.5%）",
+        ax.annotate("Cluster of stop-outs (hit the next day, about -9.5%)",
                     (stop_peak.median(), peak_height * 1.02),
                     xytext=(30, 30), textcoords="offset points",
                     fontsize=9.5, color=TEXT_SECONDARY, ha="left",
@@ -424,13 +432,13 @@ def chart_return_distribution(trades: pd.DataFrame) -> None:
                                 "linewidth": 1})
 
     ax.set_xlim(lo, hi)
-    ax.set_xlabel("單筆報酬率 %")
-    ax.set_ylabel("交易筆數")
-    ax.set_title("報酬率分布右偏：平均值靠右尾少數大贏家撐起", fontsize=14,
+    ax.set_xlabel("Return per trade (%)")
+    ax.set_ylabel("Number of trades")
+    ax.set_title("Right-skewed returns: a few large winners lift the mean", fontsize=14,
                  pad=30, color=TEXT_PRIMARY, loc="left")
     ax.text(0, 1.02,
-            f"滑價 0.1% 基準版本，{len(ret):,} 筆交易"
-            f"（{outside:.2f}% 落在 {lo}%~{hi}% 之外未顯示）",
+            f"Base case with 0.1% slippage, {len(ret):,} trades"
+            f" ({outside:.2f}% outside {lo}% to {hi}% not shown)",
             transform=ax.transAxes, fontsize=9.5, color=TEXT_SECONDARY)
     _style(ax)
     fig.tight_layout()
