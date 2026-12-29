@@ -1,207 +1,155 @@
-# 主策略：處置股做多
+# Main Strategy: Long Disposition Stocks
 
-以台灣證交所／櫃買中心官方公布的**處置股清單**為進場訊號，於處置期間內進場、
-持有到出關（`period_end`）出場的做多策略。
+A long strategy that uses the official **disposition-stock list** published by TWSE / TPEx as its entry signal: enter during the disposition period and exit at release (`period_end`).
 
-**研究時間軸（逐週紀錄）詳見 [RESEARCH.md](RESEARCH.md)。早期進場訊號（連兩天
-第一款）為另一支獨立策略，見 [README_early_entry_signal.md](README_early_entry_signal.md)。**
+**The weekly research timeline is in [RESEARCH.md](RESEARCH.md) (in Chinese). The early entry signal (two consecutive days of the first clause) is a separate strategy, see [README_early_entry_signal.md](README_early_entry_signal.md).**
+
+> **Regime:** all results below are for the disposition rules in force before 2026-08-10 (10/12-trading-day disposition periods, batch auctions every 5 or 20 minutes). They do not carry over directly to the new rules.
 
 ---
 
-## 最終策略設定
+## Final strategy settings
 
-| 參數 | 值 | 說明 |
+| Parameter | Value | Notes |
 |---|---|---|
-| `entry_day_index` | **2** | 處置期間第 2 個交易日進場 |
-| `entry_price_mode` | **open** | 以進場日開盤價成交 |
-| 停損 | **無** | 不設停損，持有至 `period_end` |
-| 出場 | `period_end` 當日收盤價 | 抱到出關 |
-| 手續費 | 0.001425 x 0.2 折 | 買賣雙邊各收一次 |
-| 證交稅 | 0.003（全額） | 僅出場收一次（跨日持倉，無當沖優惠） |
-| 滑價 | 0.1% | 基準情境 |
-| 本金 | 1,000,000 元／筆 | 連續金額試算 |
+| `entry_day_index` | **2** | Enter on the 2nd trading day of the disposition period |
+| `entry_price_mode` | **open** | Fill at the entry day's open |
+| Stop-loss | **None** | Hold to `period_end` |
+| Exit | `period_end` close | Hold to release |
+| Commission | 0.001425 × 20% | Charged on both buy and sell |
+| Securities transaction tax | 0.003 (full rate) | Charged once on exit (overnight holding, no day-trade discount) |
+| Slippage | 0.1% | Base scenario |
+| Capital | NT$1,000,000 per trade | Fixed-amount simulation |
 
-> 前一版曾採 9% 動態停損，經配對檢定顯示停損反而提早砍掉回檔的贏家、
-> 整體報酬較低（於第 5 天進場下比較：平均 2.10% vs 無停損 3.65%），故改為
-> 無停損。9% 停損版本的完整數字與分析見 [RESEARCH.md](RESEARCH.md)「已測試
-> 的前版本」。
+> An earlier version used a 9% trailing stop. A paired comparison showed the stop cut winners during pullbacks and lowered returns overall (with day-5 entry: mean 2.10% vs 3.65% without a stop), so the stop was removed. Full numbers for the 9% stop version are in [RESEARCH.md](RESEARCH.md), "previously tested versions".
 
 ---
 
-## 最終績效摘要
+## Results
 
-| 指標 | 值 |
+| Metric | Value |
 |---|---|
-| 樣本數（交易筆數） | 2,340 |
-| 勝率 | 58.2% |
-| 平均報酬率 | **4.00%** |
-| 中位數報酬率 | 2.61% |
-| 報酬率標準差 | 16.30% |
-| 平均 pnl_ntd | 40,021 |
-| 總 pnl_ntd | 93,648,177 |
-| 平均持有天數 | 9.19 |
+| Trades | 2,340 |
+| Win rate | 58.2% |
+| Mean return | **4.00%** |
+| Median return | 2.61% |
+| Return standard deviation | 16.30% |
+| Mean P&L (NT$) | 40,021 |
+| Total P&L (NT$) | 93,648,177 |
+| Mean holding days | 9.19 |
 
-> 無停損換來較高報酬，代價是尾部風險較大——最壞單筆可達 -40% 級的真實崩跌
-> （多為投機生技股）。9% 停損可把最壞 30 筆的平均從約 -33% 壓到約 -10%，
-> 是報酬與下檔風險的取捨，詳見 [RESEARCH.md](RESEARCH.md)。
+> No stop-loss buys a higher return at the cost of a heavier tail: the worst single trade can lose around 40% in a real crash (mostly speculative biotech stocks). A 9% stop cuts the mean of the worst 30 trades from about −33% to about −10%; this is a trade-off between return and downside risk, see [RESEARCH.md](RESEARCH.md).
 
-### 處置分級三組的績效
+### Results by disposition order
 
-依 `disposition_order` 將事件分為三組。**三組都可執行、無 look-ahead bias**——
-分組只用下單當下已知的資訊：
+Events are split into three groups by `disposition_order`. **All three groups are executable with no look-ahead bias**: the grouping uses only information known when the order is placed.
 
-| 組別 | 定義 | 樣本數 | 勝率% | 平均% | 中位數% |
+| Group | Definition | Trades | Win rate % | Mean % | Median % |
 |---|---|---|---|---|---|
-| 第一次處置 | 第一次處置（**全部**） | 1,585 | 55.7 | 3.50 | 1.78 |
-| 接續升級20分 | 第二次以上，重疊於**更早任一筆**處置事件期間 | 354 | 61.0 | 5.19 | 4.15 |
-| 獨立20分 | 第二次以上，**不與任何**更早處置事件重疊 | 401 | 65.3 | 4.94 | 4.92 |
+| First disposition | First disposition (**all**) | 1,585 | 55.7 | 3.50 | 1.78 |
+| Escalated 20-minute | Second or later, overlapping **any** earlier disposition period | 354 | 61.0 | 5.19 | 4.15 |
+| Independent 20-minute | Second or later, overlapping **no** earlier disposition | 401 | 65.3 | 4.94 | 4.92 |
 
-（上表為 baseline 第 2 天進場的快照；各組完整進場日 1~11 曲線見下方三張圖。
-事件總數 2,350 筆＝1,592＋355＋403，三組互斥且完全涵蓋；表中樣本數略少是
-因為部分事件的進場日停牌或無日K而被略過。）
+(The table is a snapshot of the baseline with day-2 entry; full entry-day 1–11 curves for each group are in the three charts below. Total events: 2,350 = 1,592 + 355 + 403; the three groups are disjoint and exhaustive. Trade counts are slightly lower because some entry days were suspended or had no daily bar.)
 
-> **分組修正（look-ahead bias）：** 早期版本曾把第一次處置再細分成「未來沒升級
-> 的純5分」與「未來升級的前段」，但**下單當下無法得知這次第一次處置未來會不會
-> 升級**，該分法不可執行，故已合併為單一「第一次處置（全部）」。第二／三組的
-> 區分只需歷史資訊（本次事件發生時前次處置早已公告），可執行，故保留。
+> **Grouping fix (look-ahead bias):** an earlier version split first dispositions into "pure 5-minute, never escalated later" and "first leg of a later escalation". **At order time one cannot know whether a first disposition will escalate**, so that split was not executable and was merged into a single "first disposition (all)" group. The second and third groups need only historical information (the earlier disposition was already announced), so they are kept.
 
-> **分組修正（升級鏈斷鏈 → 全面重疊判定）：** 舊版判定只比對同檔股票**相鄰兩筆**
-> 事件，且只認「前次為第一次處置」，造成兩種漏標：
-> 1. 三段以上的升級鏈（第一次 → 第二次 → 第三次）在第三段斷鏈——第三次雖仍落在
->    最初那次第一次處置的期間內，卻因前一筆是「第二次以上」而被判為獨立 20 分
->    （25 筆，如 1467 南緯、3661 世芯-KY、1325 恆大）。
-> 2. 20分 → 20分 的連續鏈——本次重疊於前一次 20 分處置、但已不重疊於最初的第一次
->    處置，同樣屬「前次處置未結束就再度處置」（79 筆，如 3086 華義、2492 華新科、
->    3026 禾伸堂）。
+> **Grouping fix (broken escalation chains → full overlap check):** the old rule compared only **adjacent** events of the same stock and only accepted "previous = first disposition", which missed two cases:
+> 1. Chains of three or more (first → second → third) broke at the third leg: the third still fell within the original first disposition period but, because the previous event was "second or later", it was labeled independent 20-minute (25 trades, e.g. 1467, 3661, 1325).
+> 2. 20-minute → 20-minute chains: the current event overlapped the previous 20-minute disposition but no longer the original first one; this is still "disposed again before the previous disposition ended" (79 trades, e.g. 3086, 2492, 3026).
 >
-> 現行判定為：往前比對**所有**更早的處置事件（不限相鄰、不限前次為第一次），
-> 只要本次 `period_start` 落在任一筆更早事件的 `[period_start, period_end]` 內即
-> 歸為接續升級 20 分。合計 104 筆由獨立 20 分改列接續升級 20 分。判定要求前次
-> 事件的公告日嚴格早於本次，只用歷史資訊，不引入 look-ahead。
+> The current rule checks **all** earlier disposition events (not only adjacent ones, and not only when the previous one was first): if the current `period_start` falls within `[period_start, period_end]` of any earlier event, it is labeled escalated 20-minute. In total 104 trades moved from independent to escalated. The earlier event's announcement date must be strictly before the current one, so only historical information is used.
 >
-> 修正後兩組在「距前次處置結束天數」上**值域完全不相交**：接續升級 20 分全部
-> ≤ 0 天（中位數 −8，即前次處置尚未結束就再度處置），獨立 20 分全部 ≥ 1 天
-> （中位數 11）。獨立 20 分已驗證與更早事件的重疊筆數為 0。
+> After the fix, the two groups' "days since the previous disposition ended" ranges **do not overlap at all**: every escalated 20-minute event is ≤ 0 days (median −8, i.e. disposed again before the previous disposition ended) and every independent 20-minute event is ≥ 1 day (median 11). The independent group was verified to have zero overlaps with earlier events.
 
-**第一次處置明顯偏弱，接續升級與獨立 20 分表現接近且較強。** 這暗示「是否走到
-第二次以上處置」本身才是關鍵訊號——不論它是獨立的第二次處置、還是緊接前次
-升級而來，一旦升到 20 分管制，做多後的反彈都明顯優於只被處置一次的股票。
-第一次處置很多是「被關一下就放出來」、動能不強；能撐到第二次的通常有更強的
-題材與資金推動。
+**First dispositions are clearly weaker; escalated and independent 20-minute dispositions are similar and stronger.** This suggests that reaching a second or later disposition is itself the key signal: whether it is an independent second disposition or an escalation from the previous one, once a stock reaches 20-minute controls, the rebound after buying is clearly better than for stocks disposed only once. Many first dispositions are "locked up briefly and released" with weak momentum; stocks that reach a second disposition usually have stronger themes and capital behind them.
 
-#### 三組各自的進場日曲線
+#### Entry-day curves by group
 
-三組分別掃描進場日 1~11（no-stop、開盤進場），最佳進場日並不一致：
+Each group was scanned over entry days 1–11 (no stop, open entry); the best entry day differs by group:
 
-![第一次處置各進場日報酬](charts/entry_return_by_day_first.png)
+![First disposition, return by entry day](charts/entry_return_by_day_first.png)
 
-*第一次處置（全部）：最佳為第 2 天（3.50%），但第 2~4 天近乎持平（約 3.5%）。*
+*First disposition (all): best on day 2 (3.50%), but days 2–4 are almost flat (about 3.5%).*
 
-![接續升級20分各進場日報酬](charts/entry_return_by_day_esc20.png)
+![Escalated 20-minute, return by entry day](charts/entry_return_by_day_esc20.png)
 
-*接續升級 20 分：最佳為第 2 天（5.19%），前段偏高、後段遞減。*
+*Escalated 20-minute: best on day 2 (5.19%); higher early, declining later.*
 
-![獨立20分各進場日報酬](charts/entry_return_by_day_indep20.png)
+![Independent 20-minute, return by entry day](charts/entry_return_by_day_indep20.png)
 
-*獨立 20 分：最佳為第 3 天（5.19%），峰在第 2~3 天。*
+*Independent 20-minute: best on day 3 (5.19%), peaking on days 2–3.*
 
-**三組的最佳進場日大致一致**（第一次約第 2~4 天持平、接續升級第 2 天、
-獨立 20 分第 3 天）。現行 baseline 的 `entry_day_index=2` 正好貼近各組的最佳
-進場區間；就整體樣本而言，第 2~6 天彼此的平均報酬差距落在統計雜訊範圍內
-（單筆報酬標準差約 16%，遠大於組間差異），選第 2 天不代表它被證明最優。
+**The groups' best entry days broadly agree** (first: days 2–4 flat; escalated: day 2; independent: day 3). The baseline `entry_day_index=2` sits near each group's best range. For the whole sample, differences in mean return among days 2–6 are within noise (the single-trade standard deviation of about 16% is far larger than the differences), so choosing day 2 does not prove it is optimal.
 
-> **核心警語（請勿省略）：以上數字採 0.1% 的滑價假設，此假設尚未經市場
-> 微結構資料驗證。** 處置股為 5／20 分鐘一次的批次集合競價，實際成交價與
-> 下單時看到的價格可能有明顯落差；滑價成本一旦高於此假設，報酬會等比例
-> 下滑。真實滑價的精確估算尚未完成，**目前不足以支持實盤。**
+> **Key caveat (do not omit): all numbers above assume 0.1% slippage, which has not been checked against market-microstructure data.** Disposition stocks trade in batch auctions every 5 or 20 minutes, so the fill price can differ substantially from the price seen when the order is placed. If slippage is higher than assumed, returns fall accordingly. A precise estimate of real slippage is not done yet, **so the results do not support live trading.**
 
-**Sharpe Ratio 暫不提供**——現行算法將多日持有報酬當成單日報酬年化，
-數值不可信；需建立完整每日權益曲線才能計算，此事尚未完成。
+**No Sharpe ratio is reported yet**: the current calculation annualizes multi-day holding returns as if they were daily returns, so the number is not reliable. A full daily equity curve is needed and has not been built.
 
 ---
 
-## 補充變體：20% 固定停損 × 市場 × 第一款方向
+## Supplementary variant: 20% fixed stop × market × first-clause direction
 
-> **性質：補充分析，非正式版本。** 正式版本仍是上方「無停損」baseline；
-> `BASELINE_CONFIG` **未改動**。本變體以額外分析程式碼（job tmp
-> `variant_main_stop20.py`，未進 repo）呼叫 `event_backtest.build_trade_level`，
-> **不動 `event_backtest.py` 的核心邏輯**。
+> **Status: supplementary analysis, not the official version.** The official version is still the no-stop baseline above; `BASELINE_CONFIG` is **unchanged**. This variant uses extra analysis code (job tmp `variant_main_stop20.py`, not in the repository) that calls `event_backtest.build_trade_level` and **does not change the core logic of `event_backtest.py`**.
 
-**設定**：其餘同 baseline（第 2 天、開盤價進場、抱到出關），差別只有加上
-**20% 固定停損**——停損線 = 進場價 ×(1−0.20)，**固定不隨每日收盤重算**
-（比照 `entry_fixed`，非 `trailing_daily`），且**自進場日當天起就檢查**。
+**Settings:** same as the baseline (day 2, open entry, hold to release) except for a **20% fixed stop**: stop = entry price × (1 − 0.20), **fixed and not reset with each close** (as `entry_fixed`, not `trailing_daily`), checked **from the entry day on**.
 
-**方向拆分**：只適用於「有第 1 款且方向可辨識」的事件。第一款方向由注意股
-`raw_info` 的「第一款」段落判漲/跌，取 `period_start` 前 30 日內最近一筆。
-2,340 筆交易中：**方向可辨識 1,916 筆**、**不可歸入 4 組 424 筆**（其中有第 1 款
-但方向解析不出 136 筆、根本無第 1 款 288 筆）——後者另列，不塞進 4 組。
+**Direction split:** only for events that have a first clause with an identifiable direction. The first-clause direction is read from the "first clause" section of the attention-stock `raw_info` (up or down), using the most recent record within 30 days before `period_start`. Of 2,340 trades, **1,916 have an identifiable direction** and **424 do not fit the four groups** (136 have a first clause whose direction could not be parsed, 288 have no first clause); the latter are listed separately.
 
-**4 組績效（並列 no-stop 與 20% 固定停損）：**
+**Results for the four groups (no stop vs 20% fixed stop):**
 
-| 組別 | n | uniq | no-stop 勝率/中位數/總pnl | 20%停損 停損率/勝率/中位數/總pnl |
+| Group | n | Unique stocks | No stop: win rate / median / total P&L | 20% stop: stop rate / win rate / median / total P&L |
 |---|---|---|---|---|
-| TWSE 跌觸發 | **38** | 33 | 78.9% / 9.91% / 4,664,556 | 10.5% / 73.7% / 9.91% / 3,985,951 |
-| TWSE 漲觸發 | 611 | 328 | 54.5% / 1.61% / 18,208,079 | 13.9% / 53.4% / 1.16% / 14,968,901 |
-| TPEx 跌觸發 | **133** | 89 | 70.7% / 8.56% / 12,215,673 | 23.3% / 63.9% / 6.10% / 7,761,359 |
-| TPEx 漲觸發 | 1,134 | 447 | 55.6% / 1.87% / 38,707,687 | 13.0% / 54.8% / 1.64% / 35,973,032 |
-| （未歸組） | 424 | 193 | 64.4% / 3.97% / 19,852,180 | 8.0% / 63.9% / 3.88% / 16,809,315 |
+| TWSE, down trigger | **38** | 33 | 78.9% / 9.91% / 4,664,556 | 10.5% / 73.7% / 9.91% / 3,985,951 |
+| TWSE, up trigger | 611 | 328 | 54.5% / 1.61% / 18,208,079 | 13.9% / 53.4% / 1.16% / 14,968,901 |
+| TPEx, down trigger | **133** | 89 | 70.7% / 8.56% / 12,215,673 | 23.3% / 63.9% / 6.10% / 7,761,359 |
+| TPEx, up trigger | 1,134 | 447 | 55.6% / 1.87% / 38,707,687 | 13.0% / 54.8% / 1.64% / 35,973,032 |
+| (ungrouped) | 424 | 193 | 64.4% / 3.97% / 19,852,180 | 8.0% / 63.9% / 3.88% / 16,809,315 |
 
-**樣本侷限（誠實標註）：**
-- **TWSE 跌觸發只有 38 筆（33 檔）、TPEx 跌觸發 133 筆（89 檔）**——跌觸發本就
-  稀少（暴跌後被處置、做多買反彈），樣本小、年度分布不均，數字僅供參考、
-  不足以單獨支撐結論。漲觸發樣本充足（611 / 1,134 筆）。
+**Sample limits:**
+- **TWSE down triggers have only 38 trades (33 stocks) and TPEx down triggers 133 (89 stocks).** Down triggers are rare by nature (disposed after a crash, buying the rebound); samples are small and uneven across years, so these numbers are indicative only and cannot support a conclusion on their own. Up-trigger samples are ample (611 / 1,134).
 
-**觀察：**
-- 跌觸發（做多買反彈）在 no-stop 下中位數明顯高於漲觸發（TWSE 9.91% vs 1.61%、
-  TPEx 8.56% vs 1.87%），與 [RESEARCH.md](RESEARCH.md) 第一款方向拆分的整體
-  發現一致；但此處進一步分市場後，跌觸發樣本更小，需審慎。
-- 加上 20% 固定停損後，**四組的中位數與總 pnl 全數下降**：停損率 10~23%，
-  砍掉的多是之後會回檔漲回的部位，代價大於擋下的尾部虧損——與主策略當初
-  移除停損的結論方向一致。TPEx 跌觸發受影響最大（中位數 8.56%→6.10%、
-  停損率 23.3%）。
-- **結論：20% 固定停損在本策略上並未改善績效，正式版本維持無停損。** 此表
-  僅作為下檔風險取捨的參考。
+**Observations:**
+- Without a stop, down triggers (buying the rebound) have much higher medians than up triggers (TWSE 9.91% vs 1.61%, TPEx 8.56% vs 1.87%), consistent with the first-clause direction split in [RESEARCH.md](RESEARCH.md); after splitting by market, the down-trigger samples are smaller still, so caution is needed.
+- With a 20% fixed stop, **medians and total P&L fall in all four groups**: stop rates of 10–23% mostly cut positions that would have recovered, which costs more than the tail losses avoided — the same direction as the main strategy's decision to remove the stop. TPEx down triggers are hit hardest (median 8.56% → 6.10%, stop rate 23.3%).
+- **Conclusion: a 20% fixed stop does not improve this strategy; the official version stays without a stop.** The table is only a reference for the downside-risk trade-off.
 
 ---
 
-## 完整研究過程
+## Full research process
 
-資料清理 pipeline（L0~L6）、清理過程中的資料發現、回測方法論的演變
-（收盤 vs 開盤進場、9% 動態停損由來與移除）、進場日決策依據，以及所有
-**已知限制**，請見 **[RESEARCH.md](RESEARCH.md)**。
+The data-cleaning pipeline (L0–L6), data findings during cleaning, how the backtest methodology evolved (close vs open entry, where the 9% trailing stop came from and why it was removed), the entry-day decision, and all **known limitations** are in **[RESEARCH.md](RESEARCH.md)** (in Chinese).
 
 ---
 
-## 執行方式
+## How to run
 
 ```bash
-# .env 需設定 FINMIND_TOKEN（Sponsor 層級，處置股清單為付費資料集）
+# .env needs FINMIND_TOKEN (Sponsor tier; the disposition list is a paid dataset)
 echo 'FINMIND_TOKEN=<your_token>' > .env
 
-python verify_disposition_data.py    # 驗證原始資料格式
-python clean_disposition_data.py     # 產出 disposition_events_clean.csv
-python event_backtest.py             # 回測、baseline、滑價敏感度
-python make_charts.py                # 產出圖表
+python verify_disposition_data.py    # check raw data format
+python clean_disposition_data.py     # build disposition_events_clean.csv
+python event_backtest.py             # backtest, baseline, slippage sensitivity
+python make_charts.py                # build charts
 ```
 
 ---
 
-## 檔案結構
+## File layout
 
 ```
-data_loader.py               資料抓取與快取（FinMind API）
-clean_disposition_data.py    處置事件清理 pipeline（L1~L6）
-verify_disposition_data.py   原始資料格式驗證
-event_backtest.py            事件回測引擎（baseline、進場時機掃描、停損、滑價敏感度）
-make_charts.py               研究圖表產出
-charts/                      輸出圖表（PNG）
-data/                        資料快取與輸出（gitignored）
-  disposition_events_clean.csv  清理後資料集（2,350 筆已完成事件）
-  baseline_summary.csv          baseline 設定與績效摘要
-  trade_level.csv               交易明細
-RESEARCH.md                  完整研究過程與已知限制
+data_loader.py               data download and cache (FinMind API)
+clean_disposition_data.py    disposition-event cleaning pipeline (L1–L6)
+verify_disposition_data.py   raw data format checks
+event_backtest.py            event backtest engine (baseline, entry-timing scan, stops, slippage sensitivity)
+make_charts.py               research charts
+charts/                      output charts (PNG)
+data/                        data cache and outputs (gitignored)
+  disposition_events_clean.csv  cleaned dataset (2,350 completed events)
+  baseline_summary.csv          baseline settings and results
+  trade_level.csv               trade list
+RESEARCH.md                  full research process and known limitations
 ```
 
-> `portfolio_backtest.py` / `signals.py` / `strategy.py` / `backtest.py` /
-> `main.py` 屬於既有的**當沖回測引擎**，與本研究無關，全程未修改。
-> 該系統的原始說明文件可用 `git show 576616a:README.md` 取回。
+> `portfolio_backtest.py` / `signals.py` / `strategy.py` / `backtest.py` / `main.py` belong to an existing **day-trading backtest engine** unrelated to this research and were not modified. That system's original documentation can be recovered with `git show 576616a:README.md`.

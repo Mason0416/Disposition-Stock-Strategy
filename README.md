@@ -1,54 +1,41 @@
-# 處置股策略研究
+# Taiwan Disposition Stock Research
 
-以台灣證交所／櫃買中心的**注意股／處置股**公告為訊號的做多策略研究。
-目前有兩個獨立策略：
+Research that uses TWSE / TPEx **attention-stock and disposition-stock** announcements as signals. ("Disposition" is a restriction the exchanges impose on stocks with abnormal trading: orders are matched in periodic batch auctions and buyers must prepay.) The repository holds one main strategy and one exploratory signal that was **disproved**:
 
-目前有一個正式研究主體，以及一個**已證偽**的探索訊號：
-
-| 項目 | 一句話 | 進場 → 出場 | 文件 |
+| Item | In one sentence | Entry → exit | Document |
 |---|---|---|---|
-| **主策略：處置股做多** | 處置公告後於處置期間進場、抱到出關 | 處置第 2 天開盤 → `period_end` 收盤（約 9 天） | [README_main_strategy.md](README_main_strategy.md) |
-| **早期做多訊號（已證偽）** | 不等處置公告提早進場的構想，**查證後發現不成立** | — | [README_early_entry_signal.md](README_early_entry_signal.md) |
+| **Main strategy: long disposition stocks** | Buy during the disposition period after the announcement and hold to release | Day-2 open → `period_end` close (about 9 days) | [README_main_strategy.md](README_main_strategy.md) |
+| **Early long signal (disproved)** | An idea for entering before the disposition announcement; **shown not to hold after checking** | — | [README_early_entry_signal.md](README_early_entry_signal.md) |
 
-- **主策略**是正式研究主體：無停損、第 2 天開盤進場，整體平均約 4%（0.1% 滑價
-  假設下）。另附「20% 固定停損 × 市場 × 第一款方向」補充變體。
-- **早期做多訊號已證偽、不是可用策略。** 原分析的進場價格假設有誤（只檢查
-  `high ≥ key`、漏檢查 `low ≤ key`，導致 67% 的進場用了當天根本沒成交過的價格）。
-  修正為真實可成交價後，乾淨可執行子集為**負報酬**——TWSE 勝率 40.9%／中位數
-  −0.97%，TPEx 勝率 41.8%／中位數 −1.33%。文件保留除錯過程作為研究記錄。
+- **Main strategy** is the core of the research: no stop-loss, entry at the day-2 open, mean return about 4% per trade under a 0.1% slippage assumption. A supplementary variant (20% fixed stop × market × direction of the first trigger clause) is included.
+- **The early long signal is disproved and is not a usable strategy.** The original analysis assumed an entry price that was wrong (it checked only `high ≥ key` and not `low ≤ key`, so 67% of entries used prices that never traded that day). With truly tradable prices, the clean executable subset has **negative returns**: TWSE win rate 40.9% / median −0.97%, TPEx win rate 41.8% / median −1.33%. The document keeps the debugging process as a research record.
 
-> **主策略警語：** 報酬建立在 0.1% 滑價假設上，尚未經市場微結構資料驗證；
-> 處置股為批次集合競價，實際滑價可能顯著較高。**目前不足以支持實盤。**
-> （主策略**不受上述 bug 影響**——它用真實開盤／收盤價成交，沒有限價單成交假設。）
+> **Main-strategy caveat:** returns rest on a 0.1% slippage assumption that has not been checked against market-microstructure data. Disposition stocks trade in batch auctions, so real slippage may be much higher. **The results do not yet support live trading.** (The main strategy is **not affected by the bug above**: it trades at real open and close prices and makes no limit-order fill assumption.)
+
+> **Regime change:** the disposition rules changed on 2026-08-10 (disposition period cut to 5 trading days; batch auctions about every 2 minutes). The main strategy's results apply to the previous regime only; research under the new regime is ongoing.
 
 ---
 
-## 文件導覽
+## Documents
 
-- **[README_main_strategy.md](README_main_strategy.md)** — 主策略：設定、績效摘要、
-  處置分級三組、20% 停損變體、執行方式、檔案結構。
-- **[README_early_entry_signal.md](README_early_entry_signal.md)** — 早期做多訊號
-  **（已證偽）**：bug 是什麼、為何「有進處置」的 edge 是假象、修正後的負報酬、
-  已作廢的原始數字。
-- **[RESEARCH.md](RESEARCH.md)** — 完整研究過程（逐週時間軸）、資料清理 pipeline、
-  回測方法論演變、款號組合與第一款方向拆分、早期做多訊號探索與其證偽、
-  所有已知限制。
+- **[README_main_strategy.md](README_main_strategy.md)** — main strategy: settings, results, three disposition groups, 20% stop variant, how to run, file layout.
+- **[README_early_entry_signal.md](README_early_entry_signal.md)** — early long signal **(disproved)**: what the bug was, why the "entered disposition" edge was an artifact, the corrected negative returns, and the withdrawn original numbers (in Chinese).
+- **[RESEARCH.md](RESEARCH.md)** — full research process (weekly timeline), data-cleaning pipeline, how the backtest methodology evolved, clause combinations and first-clause direction split, the early-signal exploration and its disproof, and all known limitations (in Chinese).
 
 ---
 
-## 執行方式（主策略）
+## How to run
 
 ```bash
-# .env 需設定 FINMIND_TOKEN（Sponsor 層級，處置股清單為付費資料集）
+# .env needs FINMIND_TOKEN (Sponsor tier; the disposition list is a paid dataset)
 echo 'FINMIND_TOKEN=<your_token>' > .env
 
-python verify_disposition_data.py    # 驗證原始資料格式
-python clean_disposition_data.py     # 產出 disposition_events_clean.csv
-python event_backtest.py             # 回測、baseline、滑價敏感度
-python make_charts.py                # 產出圖表
+python verify_disposition_data.py    # check raw data format
+python clean_disposition_data.py     # build disposition_events_clean.csv
+python event_backtest.py             # backtest, baseline, slippage sensitivity
+python make_charts.py                # build charts
 ```
 
-早期做多訊號（已證偽）與其 20% 停損變體的分析碼在 job tmp、未進 repo。
+The analysis code for the early long signal (disproved) and its 20% stop variant lives in a temporary job folder and is not in the repository.
 
-> `portfolio_backtest.py` / `signals.py` / `strategy.py` / `backtest.py` /
-> `main.py` 屬於既有的**當沖回測引擎**，與本研究無關，全程未修改。
+> `portfolio_backtest.py` / `signals.py` / `strategy.py` / `backtest.py` / `main.py` belong to an existing **day-trading backtest engine** unrelated to this research and were not modified.
